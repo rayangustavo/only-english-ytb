@@ -1,0 +1,64 @@
+export type LanguageClass = 'english' | 'portuguese' | 'other' | 'unknown';
+
+export type SignalSource =
+  | 'audio_track_original'
+  | 'audio_track_default_index'
+  | 'caption_asr_single'
+  | 'none';
+
+export interface PlayerAudioTrackInput {
+  id: string;
+  audioIsDefault?: boolean;
+  isAutoDubbed?: boolean;
+}
+
+export interface CaptionAudioTrackInput {
+  audioTrackId?: string;
+}
+
+export interface CaptionTrackInput {
+  languageCode?: string;
+  kind?: string;
+  vssId?: string;
+}
+
+export interface PlayerMetadataDTO {
+  videoId: string;
+  channelId: string | null;
+  defaultAudioTrackIndex: number | null;
+  captionAudioTracks: readonly CaptionAudioTrackInput[];
+  streamingAudioTracks: readonly PlayerAudioTrackInput[];
+  captionTracks: readonly CaptionTrackInput[];
+}
+
+export interface AudioLanguageSignal {
+  rawCode: string | null;
+  source: SignalSource;
+}
+
+export interface ClassificationResult {
+  language: LanguageClass;
+  rawCode: string | null;
+  source: SignalSource;
+  isReliableAudioSignal: boolean;
+}
+
+export interface FilterPolicy {
+  mode: 'strict';
+  enabled: boolean;
+  allowedChannelIds: readonly string[];
+  blockedChannelIds: readonly string[];
+}
+
+export type FilterDecisionReason =
+  | 'allowed_english'
+  | 'allowed_channel'
+  | 'blocked_channel'
+  | 'filter_disabled'
+  | 'hidden_language';
+
+export interface FilterDecision {
+  action: 'show' | 'hide';
+  reason: FilterDecisionReason;
+  language: LanguageClass;
+}

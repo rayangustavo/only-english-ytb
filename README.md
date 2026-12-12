@@ -1,0 +1,48 @@
+# Only English YouTube (Local Filter)
+
+Local-only Microsoft Edge extension (Manifest V3, TypeScript) that filters YouTube videos using audio-language metadata already loaded by YouTube.
+
+## Capabilities
+
+- Classifies videos strictly into `english`, `portuguese`, `other`, or `unknown`.
+- Default `strict` mode shows `english` and hides/veils `portuguese`, `other`, and `unknown`.
+- Resolves original audio tracks (`.4` / `defaultAudioTrackIndex`) and unambiguous single-audio ASR captions (`kind: "asr"`) without being misled by AI auto-dubs or auto-translated titles.
+- Inspects uncached feed cards pre-paint via throttled same-origin `GET https://www.youtube.com/watch?v=<id>` (`credentials: "omit"`, no cookies sent, no watch-history pollution, max 4 concurrent requests, circuit breaker on HTTP 429/403) while keeping unverified cards invisible (zero flash, zero blur).
+- Runs 100% locally with zero external APIs, backends, analytics, or speech processing.
+- Persists a bounded `chrome.storage.local` `videoId` cache plus local channel lists (`allowedChannelIds` / `blockedChannelIds`, including automatic local blocking after 2 distinct confirmed non-English videos from a non-allowlisted channel).
+
+## Aligning YouTube's Server Recommendations
+
+Local hiding stops you from clicking non-English videos, which shifts your watch history toward English over time. To accelerate YouTube's own server-side recommendations without giving an extension account-write access:
+
+- Set YouTube **Language → English** and **Location → United States** (or **United Kingdom**).
+- Optionally use a dedicated YouTube channel/profile exclusively for English content.
+- Use YouTube's native **Don't recommend channel** menu on recurring non-English channels.
+
+## Requirements
+
+- Node.js 20+ and npm
+- Microsoft Edge (Manifest V3)
+
+## Build and Test
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run build
+npm run audit:static
+```
+
+## Load Unpacked in Microsoft Edge
+
+1. Run `npm run build` to generate `dist/`.
+2. Open `edge://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the `dist/` directory.
+
+## Documentation
+
+- [Metadata Investigation](docs/METADATA_INVESTIGATION.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security](docs/SECURITY.md)
+- [Test Plan](docs/TEST_PLAN.md)

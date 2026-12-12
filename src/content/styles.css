@@ -1,0 +1,169 @@
+/* Hide video cards before first paint until confirmed visible; zero blur and zero flash. */
+html:not(.oey-paused) ytd-rich-item-renderer:not([data-oey-visible="true"]),
+html:not(.oey-paused) ytd-video-renderer:not([data-oey-visible="true"]),
+html:not(.oey-paused) ytd-compact-video-renderer:not([data-oey-visible="true"]),
+html:not(.oey-paused) ytd-grid-video-renderer:not([data-oey-visible="true"]),
+html:not(.oey-paused) ytm-shorts-lockup-view-model:not([data-oey-visible="true"]),
+html:not(.oey-paused) ytm-shorts-lockup-view-model-v2:not([data-oey-visible="true"]),
+html:not(.oey-paused) ytd-reel-item-renderer:not([data-oey-visible="true"]),
+html:not(.oey-paused) yt-lockup-view-model:not([data-oey-visible="true"]) {
+  display: none !important;
+}
+
+html:not(.oey-paused) ytd-rich-item-renderer[data-oey-visible="true"] yt-lockup-view-model,
+html:not(.oey-paused) ytd-rich-item-renderer[data-oey-visible="true"] ytm-shorts-lockup-view-model,
+html:not(.oey-paused) ytd-rich-item-renderer[data-oey-visible="true"] ytm-shorts-lockup-view-model-v2 {
+  display: revert !important;
+}
+
+@keyframes oey-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html:not(.oey-paused) [data-oey-visible="true"] {
+  animation: oey-reveal 150ms ease-out;
+}
+
+.oey-hidden {
+  display: none !important;
+}
+
+.oey-veil-host {
+  position: relative !important;
+}
+
+.oey-player-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 15, 15, 0.94);
+  color: #f1f1f1;
+  font-family: Roboto, Arial, sans-serif;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.oey-player-veil__card {
+  max-width: 440px;
+  text-align: center;
+  background: #212121;
+  border: 1px solid #3f3f3f;
+  border-radius: 12px;
+  padding: 20px 24px;
+}
+
+.oey-player-veil__title {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.oey-player-veil__detail {
+  font-size: 13px;
+  color: #aaaaaa;
+  margin-bottom: 16px;
+}
+
+.oey-player-veil__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.oey-player-veil__button {
+  background: #f1f1f1;
+  color: #0f0f0f;
+  border: none;
+  border-radius: 18px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.oey-player-veil__button:hover {
+  background: #d9d9d9;
+}
+
+.oey-player-veil__button--secondary {
+  background: #303030;
+  color: #f1f1f1;
+  border: 1px solid #555555;
+}
+
+.oey-player-veil__button--secondary:hover {
+  background: #404040;
+}
+
+.oey-status-pill {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 2200;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 15, 15, 0.72);
+  color: #d8d8d8;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-family: Roboto, Arial, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  backdrop-filter: blur(6px);
+  opacity: 0.65;
+  transition: opacity 150ms ease, background 150ms ease;
+}
+
+.oey-status-pill:hover,
+.oey-status-pill:focus-within,
+.oey-status-pill--expanded {
+  opacity: 1;
+  background: rgba(15, 15, 15, 0.94);
+}
+
+.oey-status-pill__tag {
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 0;
+  font: inherit;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.oey-status-pill__actions {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.oey-status-pill:hover .oey-status-pill__actions,
+.oey-status-pill:focus-within .oey-status-pill__actions,
+.oey-status-pill--expanded .oey-status-pill__actions {
+  display: inline-flex;
+}
+
+.oey-status-pill__button {
+  background: #2b2b2b;
+  color: #f1f1f1;
+  border: 1px solid #4d4d4d;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.oey-status-pill__button:hover {
+  background: #3d3d3d;
+}

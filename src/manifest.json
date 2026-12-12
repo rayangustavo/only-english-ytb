@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Only English YouTube (Local Filter)",
+  "version": "0.1.0",
+  "description": "Filters YouTube videos locally using already-loaded audio-language metadata.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["main-bridge.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["controller.js"],
+      "css": ["styles.css"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    }
+  ]
+}
