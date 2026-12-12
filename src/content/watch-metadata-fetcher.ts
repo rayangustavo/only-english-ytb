@@ -1,10 +1,14 @@
-import { extractPlayerResponseFromWatchHtml } from '../core/html-player-parser';
+import {
+  IncrementalPlayerResponseScanner,
+  extractPlayerResponseFromWatchHtml,
+} from '../core/html-player-parser';
 import type { PlayerMetadataDTO } from '../core/types';
 import { VIDEO_ID_REGEX, YOUTUBE_ORIGIN } from './protocol';
 
 export interface WatchFetchResponseLike {
   ok: boolean;
   status: number;
+  body?: ReadableStream<Uint8Array> | null;
   text(): Promise<string>;
 }
 
@@ -26,8 +30,8 @@ interface QueueItem {
   resolve: (value: PlayerMetadataDTO | null) => void;
 }
 
-const DEFAULT_MAX_CONCURRENT = 4;
-const DEFAULT_MIN_INTERVAL_MS = 80;
+const DEFAULT_MAX_CONCURRENT = 3;
+const DEFAULT_MIN_INTERVAL_MS = 120;
 const DEFAULT_CIRCUIT_BREAKER_MS = 60_000;
 const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -39,6 +43,7 @@ export class WatchMetadataFetcher {
   private readonly now: () => number;
 
   private readonly inFlight = new Map<string, Promise<PlayerMetadataDTO | null>>();
+  private readonly activeControllers = new Set<AbortController>();
   private readonly queue: QueueItem[] = [];
   private activeCount = 0;
   private lastStartMs = 0;
@@ -62,6 +67,20 @@ export class WatchMetadataFetcher {
     return this.inFlight.size;
   }
 
+  cancelQueued(shouldCancel: (videoId: string) => boolean): number {
+    let cancelled = 0;
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const item = this.queue[i];
+      if (item && shouldCancel(item.videoId)) {
+        this.queue.splice(i, 1);
+        this.inFlight.delete(item.videoId);
+        item.resolve(null);
+        cancelled += 1;
+      }
+    }
+    return cancelled;
+  }
+
   clearQueue(): void {
     if (this.paceTimer !== null) {
       clearTimeout(this.paceTimer);
@@ -74,6 +93,10 @@ export class WatchMetadataFetcher {
         item.resolve(null);
       }
     }
+    for (const controller of this.activeControllers) {
+      controller.abort();
+    }
+    this.activeControllers.clear();
   }
 
   fetchVideoMetadata(videoId: string): Promise<PlayerMetadataDTO | null> {
@@ -126,13 +149,25 @@ export class WatchMetadataFetcher {
 
   private async runItem(item: QueueItem): Promise<void> {
     let result: PlayerMetadataDTO | null = null;
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let abortedEarly = false;
+
+    if (abortController) {
+      this.activeControllers.add(abortController);
+    }
+
     try {
       const url = `${YOUTUBE_ORIGIN}/watch?v=${item.videoId}`;
-      const response = await this.fetchImpl(url, {
+      const init: RequestInit = {
         method: 'GET',
         credentials: 'omit',
         cache: 'force-cache',
-      });
+      };
+      if (abortController) {
+        init.signal = abortController.signal;
+      }
+
+      const response = await this.fetchImpl(url, init);
 
       if (response.status === 429 || response.status === 403) {
         this.tripCircuit();
@@ -140,17 +175,73 @@ export class WatchMetadataFetcher {
         this.recordFailure();
       } else {
         this.consecutiveFailures = 0;
-        const html = await response.text();
-        result = extractPlayerResponseFromWatchHtml(html, item.videoId);
+        if (response.body && typeof response.body.getReader === 'function') {
+          result = await this.readStreamUntilPlayerResponse(
+            response.body,
+            item.videoId,
+            () => {
+              abortedEarly = true;
+              abortController?.abort();
+            },
+          );
+        } else {
+          const html = await response.text();
+          result = extractPlayerResponseFromWatchHtml(html, item.videoId);
+        }
       }
     } catch {
-      this.recordFailure();
+      if (!abortedEarly && !abortController?.signal.aborted) {
+        this.recordFailure();
+      }
     } finally {
+      if (abortController) {
+        this.activeControllers.delete(abortController);
+      }
       this.activeCount -= 1;
       this.inFlight.delete(item.videoId);
       item.resolve(result);
       this.drain();
     }
+  }
+
+  private async readStreamUntilPlayerResponse(
+    body: ReadableStream<Uint8Array>,
+    videoId: string,
+    onEarlyComplete: () => void,
+  ): Promise<PlayerMetadataDTO | null> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    const scanner = new IncrementalPlayerResponseScanner(videoId);
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          const finalChunk = decoder.decode();
+          if (finalChunk.length > 0) {
+            scanner.push(finalChunk);
+          }
+          break;
+        }
+        if (value && value.byteLength > 0) {
+          const text = decoder.decode(value, { stream: true });
+          const dto = scanner.push(text);
+          if (dto !== null && scanner.isDone()) {
+            onEarlyComplete();
+            await reader.cancel().catch(() => {});
+            return dto;
+          }
+        }
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore already-released reader locks.
+      }
+    }
+
+    return scanner.getResult();
   }
 
   private recordFailure(): void {

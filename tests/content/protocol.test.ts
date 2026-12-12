@@ -5,6 +5,7 @@ import {
   MSG_PLAYER_METADATA,
   YOUTUBE_ORIGIN,
   parseVideoIdFromHref,
+  validateFeedPrefetchMessage,
   validateFeedVideoIdsMessage,
   validatePlayerMetadataMessage,
 } from '../../src/content/protocol';
@@ -79,6 +80,20 @@ describe('protocol validation', () => {
       },
     });
     expect(validateFeedVideoIdsMessage(valid, window)).toEqual(['d56mG7DezGs', '-VeVq64Fgw0']);
+
+    const validItems = createEvent({
+      data: {
+        type: MSG_FEED_VIDEO_IDS,
+        items: [
+          { videoId: 'd56mG7DezGs', channelKeys: ['UCWv7vMbMWH4-V0ZXdmDpPBA', '@mosh'] },
+          { videoId: '-VeVq64Fgw0', channelKeys: [] },
+        ],
+      },
+    });
+    expect(validateFeedPrefetchMessage(validItems, window)).toEqual([
+      { videoId: 'd56mG7DezGs', channelKeys: ['UCWv7vMbMWH4-V0ZXdmDpPBA', '@mosh'] },
+      { videoId: '-VeVq64Fgw0', channelKeys: [] },
+    ]);
 
     const badOrigin = createEvent({
       origin: 'https://evil.example',

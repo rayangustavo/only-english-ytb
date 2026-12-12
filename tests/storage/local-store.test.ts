@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CACHE_STORAGE_KEY,
   LocalStore,
@@ -6,9 +6,12 @@ import {
   type StorageBackend,
 } from '../../src/storage/local-store';
 
-function createMemoryBackend(initial: Record<string, unknown> = {}): StorageBackend {
+function createMemoryBackend(initial: Record<string, unknown> = {}) {
   const data: Record<string, unknown> = { ...initial };
-  return {
+  const setSpy = vi.fn(async (items: Record<string, unknown>) => {
+    Object.assign(data, items);
+  });
+  const backend: StorageBackend = {
     async get(keys: string[]) {
       const out: Record<string, unknown> = {};
       for (const k of keys) {
@@ -18,16 +21,15 @@ function createMemoryBackend(initial: Record<string, unknown> = {}): StorageBack
       }
       return out;
     },
-    async set(items: Record<string, unknown>) {
-      Object.assign(data, items);
-    },
+    set: setSpy,
   };
+  return { backend, setSpy };
 }
 
 describe('LocalStore', () => {
   it('persists and reloads settings, channel lists, and cached video classifications', async () => {
-    const backend = createMemoryBackend();
-    const store = new LocalStore(backend, 10);
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
     await store.load();
 
     await store.addAllowedChannels(['UCWv7vMbMWH4-V0ZXdmDpPBA']);
@@ -44,7 +46,7 @@ describe('LocalStore', () => {
       'UCWv7vMbMWH4-V0ZXdmDpPBA',
     );
 
-    const reloaded = new LocalStore(backend, 10);
+    const reloaded = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
     await reloaded.load();
     expect(reloaded.getSettings().allowedChannelIds).toEqual(['UCWv7vMbMWH4-V0ZXdmDpPBA']);
     expect(reloaded.getSettings().blockedChannelIds).toEqual(['@canalbr']);
@@ -57,34 +59,67 @@ describe('LocalStore', () => {
     });
   });
 
+  it('coalesces rapid cache writes into a single storage flush and skips unchanged rewrites', async () => {
+    const { backend, setSpy } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 50 });
+    await store.load();
+
+    const sample = {
+      language: 'english' as const,
+      rawCode: 'en',
+      source: 'caption_asr_single' as const,
+      isReliableAudioSignal: true,
+    };
+
+    await store.setCachedClassification('aaaaaaaaaaa', sample, 100, 'UC1');
+    await store.setCachedClassification('bbbbbbbbbbb', sample, 200, 'UC2');
+    await store.setCachedClassification('ccccccccccc', sample, 300, 'UC3');
+
+    // Immediately readable in memory before disk flush.
+    expect(store.getCachedClassification('ccccccccccc')?.language).toBe('english');
+    expect(setSpy).not.toHaveBeenCalled();
+
+    await store.flush();
+    expect(setSpy).toHaveBeenCalledTimes(1);
+
+    // Writing the exact same classification again skips disk I/O.
+    await store.setCachedClassification('aaaaaaaaaaa', sample, 400, 'UC1');
+    await store.flush();
+    expect(setSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('auto-blocks a channel after 2 distinct confirmed non-English videos unless allowlisted', async () => {
-    const backend = createMemoryBackend();
-    const store = new LocalStore(backend, 10);
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
     await store.load();
 
     expect(
-      await store.recordConfirmedNonEnglishForChannels(['/@CanalBR', 'UC0000000000000000000002'], 'aaaaaaaaaaa'),
+      await store.recordConfirmedNonEnglishForChannels(
+        ['/@CanalBR', 'UC0000000000000000000002'],
+        'aaaaaaaaaaa',
+      ),
     ).toBe(false);
-    // Duplicate videoId does not trigger a second strike.
     expect(
       await store.recordConfirmedNonEnglishForChannels(['/@CanalBR'], 'aaaaaaaaaaa'),
     ).toBe(false);
     expect(store.getSettings().blockedChannelIds).toEqual([]);
 
     expect(
-      await store.recordConfirmedNonEnglishForChannels(['/@CanalBR', 'UC0000000000000000000002'], 'bbbbbbbbbbb'),
+      await store.recordConfirmedNonEnglishForChannels(
+        ['/@CanalBR', 'UC0000000000000000000002'],
+        'bbbbbbbbbbb',
+      ),
     ).toBe(true);
     expect(store.getSettings().blockedChannelIds).toEqual(['@canalbr', 'UC0000000000000000000002']);
 
-    // Allowing the channel later removes it from blockedChannelIds.
     await store.addAllowedChannels(['@canalbr']);
     expect(store.getSettings().allowedChannelIds).toEqual(['@canalbr']);
     expect(store.getSettings().blockedChannelIds).toEqual(['UC0000000000000000000002']);
   });
 
-  it('evicts the oldest entries when exceeding max cache capacity', async () => {
-    const backend = createMemoryBackend();
-    const store = new LocalStore(backend, 2);
+  it('evicts the least-recently-updated entries in O(1) Map order when exceeding capacity', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 2, flushDelayMs: 0 });
     await store.load();
 
     const sample = {
@@ -96,22 +131,24 @@ describe('LocalStore', () => {
 
     await store.setCachedClassification('aaaaaaaaaaa', sample, 100);
     await store.setCachedClassification('bbbbbbbbbbb', sample, 200);
+    // Refresh aaaaaaaaaaa so bbbbbbbbbbb becomes the oldest entry.
+    await store.setCachedClassification('aaaaaaaaaaa', sample, 250);
     await store.setCachedClassification('ccccccccccc', sample, 300);
 
-    expect(store.getCachedClassification('aaaaaaaaaaa')).toBeNull();
-    expect(store.getCachedClassification('bbbbbbbbbbb')).not.toBeNull();
+    expect(store.getCachedClassification('bbbbbbbbbbb')).toBeNull();
+    expect(store.getCachedClassification('aaaaaaaaaaa')).not.toBeNull();
     expect(store.getCachedClassification('ccccccccccc')).not.toBeNull();
   });
 
   it('recovers cleanly from corrupt storage payloads', async () => {
-    const backend = createMemoryBackend({
+    const { backend } = createMemoryBackend({
       [SETTINGS_STORAGE_KEY]: 'corrupt-string',
       [CACHE_STORAGE_KEY]: {
         badId: { language: 'english', rawCode: 'en', source: 'caption_asr_single', updatedAt: 1 },
         d56mG7DezGs: { language: 'invalid', rawCode: 123, source: 'none', updatedAt: 'nope' },
       },
     });
-    const store = new LocalStore(backend, 10);
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
     await store.load();
 
     expect(store.getSettings()).toEqual({

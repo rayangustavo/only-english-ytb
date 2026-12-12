@@ -6,6 +6,7 @@ export const SETTINGS_STORAGE_KEY = 'oey_settings_v1';
 export const CACHE_STORAGE_KEY = 'oey_video_cache_v1';
 export const CHANNEL_STRIKES_STORAGE_KEY = 'oey_channel_strikes_v1';
 export const DEFAULT_MAX_CACHE_ENTRIES = 2000;
+export const DEFAULT_FLUSH_DELAY_MS = 500;
 export const AUTO_BLOCK_CHANNEL_THRESHOLD = 2;
 
 const MAX_CHANNEL_LIST_SIZE = 500;
@@ -29,6 +30,11 @@ export interface CachedVideoEntry {
 export interface StorageBackend {
   get(keys: string[]): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
+}
+
+export interface LocalStoreOptions {
+  maxCacheEntries?: number;
+  flushDelayMs?: number;
 }
 
 function createChromeLocalBackend(): StorageBackend {
@@ -152,8 +158,10 @@ function sanitizeCache(raw: unknown, maxEntries: number): Map<string, CachedVide
     ]);
   }
 
+  // Keep the newest maxEntries, then insert oldest-first so Map iteration order is O(1) LRU.
   entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
-  for (const [videoId, entry] of entries.slice(0, maxEntries)) {
+  const retained = entries.slice(0, maxEntries).reverse();
+  for (const [videoId, entry] of retained) {
     result.set(videoId, entry);
   }
   return result;
@@ -191,6 +199,7 @@ function sanitizeStrikes(raw: unknown): Map<string, string[]> {
 export class LocalStore {
   private readonly backend: StorageBackend;
   private readonly maxCacheEntries: number;
+  private readonly flushDelayMs: number;
   private settings: FilterPolicy = {
     ...DEFAULT_FILTER_POLICY,
     allowedChannelIds: [],
@@ -198,13 +207,26 @@ export class LocalStore {
   };
   private cache = new Map<string, CachedVideoEntry>();
   private channelStrikes = new Map<string, string[]>();
+  private dirtySettings = false;
+  private dirtyCache = false;
+  private dirtyStrikes = false;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     backend: StorageBackend = createChromeLocalBackend(),
-    maxCacheEntries = DEFAULT_MAX_CACHE_ENTRIES,
+    maxCacheEntriesOrOptions: number | LocalStoreOptions = DEFAULT_MAX_CACHE_ENTRIES,
   ) {
     this.backend = backend;
-    this.maxCacheEntries = Math.max(1, maxCacheEntries);
+    if (typeof maxCacheEntriesOrOptions === 'number') {
+      this.maxCacheEntries = Math.max(1, maxCacheEntriesOrOptions);
+      this.flushDelayMs = DEFAULT_FLUSH_DELAY_MS;
+    } else {
+      this.maxCacheEntries = Math.max(
+        1,
+        maxCacheEntriesOrOptions.maxCacheEntries ?? DEFAULT_MAX_CACHE_ENTRIES,
+      );
+      this.flushDelayMs = Math.max(0, maxCacheEntriesOrOptions.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS);
+    }
   }
 
   async load(): Promise<{ settings: FilterPolicy; cache: Map<string, CachedVideoEntry> }> {
@@ -216,6 +238,9 @@ export class LocalStore {
     this.settings = sanitizeSettings(stored[SETTINGS_STORAGE_KEY]);
     this.cache = sanitizeCache(stored[CACHE_STORAGE_KEY], this.maxCacheEntries);
     this.channelStrikes = sanitizeStrikes(stored[CHANNEL_STRIKES_STORAGE_KEY]);
+    this.dirtySettings = false;
+    this.dirtyCache = false;
+    this.dirtyStrikes = false;
     return {
       settings: this.settings,
       cache: this.cache,
@@ -228,7 +253,8 @@ export class LocalStore {
 
   async saveSettings(settings: FilterPolicy): Promise<void> {
     this.settings = sanitizeSettings(settings);
-    await this.backend.set({ [SETTINGS_STORAGE_KEY]: this.settings });
+    this.dirtySettings = true;
+    await this.flush();
   }
 
   async addAllowedChannels(keys: readonly string[]): Promise<FilterPolicy> {
@@ -242,10 +268,9 @@ export class LocalStore {
     const toAllow = new Set(normalized);
     const allowed = [...this.settings.allowedChannelIds, ...normalized];
     const blocked = this.settings.blockedChannelIds.filter((id) => !toAllow.has(id));
-    let strikesChanged = false;
     for (const key of toAllow) {
       if (this.channelStrikes.delete(key)) {
-        strikesChanged = true;
+        this.dirtyStrikes = true;
       }
     }
 
@@ -254,11 +279,8 @@ export class LocalStore {
       allowedChannelIds: allowed,
       blockedChannelIds: blocked,
     });
-    const updates: Record<string, unknown> = { [SETTINGS_STORAGE_KEY]: this.settings };
-    if (strikesChanged) {
-      updates[CHANNEL_STRIKES_STORAGE_KEY] = Object.fromEntries(this.channelStrikes.entries());
-    }
-    await this.backend.set(updates);
+    this.dirtySettings = true;
+    await this.flush();
     return this.settings;
   }
 
@@ -279,7 +301,8 @@ export class LocalStore {
       allowedChannelIds: allowed,
       blockedChannelIds: blocked,
     });
-    await this.backend.set({ [SETTINGS_STORAGE_KEY]: this.settings });
+    this.dirtySettings = true;
+    await this.flush();
     return this.settings;
   }
 
@@ -304,6 +327,7 @@ export class LocalStore {
       const existing = this.channelStrikes.get(key) ?? [];
       if (!existing.includes(videoId)) {
         const next = [...existing, videoId].slice(-4);
+        this.channelStrikes.delete(key);
         this.channelStrikes.set(key, next);
         strikesUpdated = true;
         if (next.length >= AUTO_BLOCK_CHANNEL_THRESHOLD) {
@@ -312,16 +336,12 @@ export class LocalStore {
       }
     }
 
-    if (this.channelStrikes.size > MAX_CHANNEL_LIST_SIZE) {
-      const excess = this.channelStrikes.size - MAX_CHANNEL_LIST_SIZE;
-      let removed = 0;
-      for (const k of this.channelStrikes.keys()) {
-        this.channelStrikes.delete(k);
-        removed += 1;
-        if (removed >= excess) {
-          break;
-        }
+    while (this.channelStrikes.size > MAX_CHANNEL_LIST_SIZE) {
+      const oldestKey = this.channelStrikes.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
       }
+      this.channelStrikes.delete(oldestKey);
     }
 
     if (newlyBlocked.length > 0) {
@@ -329,16 +349,17 @@ export class LocalStore {
         ...this.settings,
         blockedChannelIds: [...this.settings.blockedChannelIds, ...newlyBlocked],
       });
+      this.dirtySettings = true;
     }
 
-    if (strikesUpdated || newlyBlocked.length > 0) {
-      const updates: Record<string, unknown> = {
-        [CHANNEL_STRIKES_STORAGE_KEY]: Object.fromEntries(this.channelStrikes.entries()),
-      };
-      if (newlyBlocked.length > 0) {
-        updates[SETTINGS_STORAGE_KEY] = this.settings;
-      }
-      await this.backend.set(updates);
+    if (strikesUpdated) {
+      this.dirtyStrikes = true;
+    }
+
+    if (newlyBlocked.length > 0) {
+      await this.flush();
+    } else if (strikesUpdated) {
+      await this.scheduleFlush();
     }
 
     return newlyBlocked.length > 0;
@@ -376,30 +397,85 @@ export class LocalStore {
       typeof channelId === 'string' && channelId.length > 0
         ? channelId.slice(0, 128)
         : (existing?.channelId ?? null);
+    const nextRawCode =
+      classification.rawCode === null ? null : classification.rawCode.slice(0, 32);
 
-    this.cache.set(videoId, {
+    const isUnchanged =
+      existing !== undefined &&
+      existing.language === classification.language &&
+      existing.rawCode === nextRawCode &&
+      existing.source === classification.source &&
+      existing.channelId === resolvedChannelId;
+
+    const nextEntry: CachedVideoEntry = {
       language: classification.language,
-      rawCode: classification.rawCode === null ? null : classification.rawCode.slice(0, 32),
+      rawCode: nextRawCode,
       source: classification.source,
       channelId: resolvedChannelId,
       updatedAt: now,
-    });
+    };
 
+    // Re-insert at Map tail to maintain O(1) LRU order.
+    this.cache.delete(videoId);
+    this.cache.set(videoId, nextEntry);
     this.evictOverflow();
-    await this.backend.set({ [CACHE_STORAGE_KEY]: Object.fromEntries(this.cache.entries()) });
+
+    if (isUnchanged) {
+      return;
+    }
+
+    this.dirtyCache = true;
+    await this.scheduleFlush();
+  }
+
+  async flush(): Promise<void> {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    if (!this.dirtySettings && !this.dirtyCache && !this.dirtyStrikes) {
+      return;
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (this.dirtySettings) {
+      updates[SETTINGS_STORAGE_KEY] = this.settings;
+      this.dirtySettings = false;
+    }
+    if (this.dirtyCache) {
+      updates[CACHE_STORAGE_KEY] = Object.fromEntries(this.cache.entries());
+      this.dirtyCache = false;
+    }
+    if (this.dirtyStrikes) {
+      updates[CHANNEL_STRIKES_STORAGE_KEY] = Object.fromEntries(this.channelStrikes.entries());
+      this.dirtyStrikes = false;
+    }
+
+    await this.backend.set(updates);
+  }
+
+  private async scheduleFlush(): Promise<void> {
+    if (this.flushDelayMs === 0) {
+      await this.flush();
+      return;
+    }
+    if (this.flushTimer !== null) {
+      return;
+    }
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flush();
+    }, this.flushDelayMs);
   }
 
   private evictOverflow(): void {
-    if (this.cache.size <= this.maxCacheEntries) {
-      return;
-    }
-    const sorted = Array.from(this.cache.entries()).sort((a, b) => a[1].updatedAt - b[1].updatedAt);
-    const toRemove = this.cache.size - this.maxCacheEntries;
-    for (let i = 0; i < toRemove; i++) {
-      const pair = sorted[i];
-      if (pair) {
-        this.cache.delete(pair[0]);
+    while (this.cache.size > this.maxCacheEntries) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
       }
+      this.cache.delete(oldestKey);
     }
   }
 }

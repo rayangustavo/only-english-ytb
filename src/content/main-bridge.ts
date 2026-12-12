@@ -1,6 +1,8 @@
 import { hasAudioMetadataSignal, toPlayerMetadataDTOFromRaw } from '../core/html-player-parser';
+import { normalizeChannelKey } from '../core/language';
 import type { PlayerMetadataDTO } from '../core/types';
 import {
+  type FeedPrefetchItem,
   MSG_FEED_VIDEO_IDS,
   MSG_PLAYER_METADATA,
   MSG_REQUEST_METADATA,
@@ -32,6 +34,7 @@ const MAX_WALK_NODES = 15_000;
 
 let activeTimers: number[] = [];
 let lastFeedSignature = '';
+const scannedDataObjects = new WeakSet<object>();
 
 function clearPendingTimers(): void {
   for (const id of activeTimers) {
@@ -73,32 +76,86 @@ export function selectBestPlayerMetadata(
   return null;
 }
 
-export function extractFeedVideoIdsFromInitialData(
+function collectBrowseEndpointKeys(endpoint: unknown, out: Set<string>): void {
+  if (!endpoint || typeof endpoint !== 'object') {
+    return;
+  }
+  const ep = endpoint as Record<string, unknown>;
+  const browseId = typeof ep.browseId === 'string' ? normalizeChannelKey(ep.browseId) : null;
+  if (browseId) {
+    out.add(browseId);
+  }
+  const baseUrl =
+    typeof ep.canonicalBaseUrl === 'string' ? normalizeChannelKey(ep.canonicalBaseUrl) : null;
+  if (baseUrl) {
+    out.add(baseUrl);
+  }
+}
+
+function extractRendererChannelKeys(renderer: Record<string, unknown>): string[] {
+  const keys = new Set<string>();
+  const textBlocks = [renderer.ownerText, renderer.longBylineText, renderer.shortBylineText];
+  for (const block of textBlocks) {
+    if (!block || typeof block !== 'object') {
+      continue;
+    }
+    const runs = (block as Record<string, unknown>).runs;
+    if (!Array.isArray(runs)) {
+      continue;
+    }
+    for (const run of runs) {
+      if (!run || typeof run !== 'object') {
+        continue;
+      }
+      const nav = (run as Record<string, unknown>).navigationEndpoint as
+        | Record<string, unknown>
+        | undefined;
+      collectBrowseEndpointKeys(nav?.browseEndpoint, keys);
+    }
+  }
+  return Array.from(keys).slice(0, 4);
+}
+
+function extractLockupChannelKeys(lockup: Record<string, unknown>): string[] {
+  const keys = new Set<string>();
+  const meta = lockup.metadata as Record<string, unknown> | undefined;
+  const lockupMeta = meta?.lockupMetadataViewModel as Record<string, unknown> | undefined;
+  const image = lockupMeta?.image as Record<string, unknown> | undefined;
+  const avatar = image?.decoratedAvatarViewModel as Record<string, unknown> | undefined;
+  const ctx = avatar?.rendererContext as Record<string, unknown> | undefined;
+  const cmdCtx = ctx?.commandContext as Record<string, unknown> | undefined;
+  const onTap = cmdCtx?.onTap as Record<string, unknown> | undefined;
+  const cmd = onTap?.innertubeCommand as Record<string, unknown> | undefined;
+  collectBrowseEndpointKeys(cmd?.browseEndpoint, keys);
+  return Array.from(keys).slice(0, 4);
+}
+
+export function extractFeedItemsFromInitialData(
   raw: unknown,
-  maxIds = MAX_FEED_PREFETCH_IDS,
-): string[] {
+  maxItems = MAX_FEED_PREFETCH_IDS,
+): FeedPrefetchItem[] {
   if (!raw || typeof raw !== 'object') {
     return [];
   }
 
-  const found: string[] = [];
+  const found: FeedPrefetchItem[] = [];
   const seen = new Set<string>();
   const stack: unknown[] = [raw];
   let visited = 0;
 
-  const pushId = (candidate: unknown): void => {
+  const pushItem = (candidate: unknown, channelKeys: string[]): void => {
     if (
       typeof candidate === 'string' &&
       VIDEO_ID_REGEX.test(candidate) &&
       !seen.has(candidate) &&
-      found.length < maxIds
+      found.length < maxItems
     ) {
       seen.add(candidate);
-      found.push(candidate);
+      found.push({ videoId: candidate, channelKeys });
     }
   };
 
-  while (stack.length > 0 && found.length < maxIds && visited < MAX_WALK_NODES) {
+  while (stack.length > 0 && found.length < maxItems && visited < MAX_WALK_NODES) {
     const current = stack.pop();
     visited += 1;
     if (!current || typeof current !== 'object') {
@@ -115,16 +172,20 @@ export function extractFeedVideoIdsFromInitialData(
     const record = current as Record<string, unknown>;
 
     const videoRenderer =
-      record.videoRenderer ?? record.compactVideoRenderer ?? record.gridVideoRenderer ?? record.reelItemRenderer;
+      record.videoRenderer ??
+      record.compactVideoRenderer ??
+      record.gridVideoRenderer ??
+      record.reelItemRenderer;
     if (videoRenderer && typeof videoRenderer === 'object') {
-      pushId((videoRenderer as Record<string, unknown>).videoId);
+      const vr = videoRenderer as Record<string, unknown>;
+      pushItem(vr.videoId, extractRendererChannelKeys(vr));
     }
 
     if (record.lockupViewModel && typeof record.lockupViewModel === 'object') {
       const lockup = record.lockupViewModel as Record<string, unknown>;
       const contentType = lockup.contentType;
       if (contentType === undefined || contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') {
-        pushId(lockup.contentId);
+        pushItem(lockup.contentId, extractLockupChannelKeys(lockup));
       }
     }
 
@@ -133,7 +194,7 @@ export function extractFeedVideoIdsFromInitialData(
       const onTap = shortVm.onTap as Record<string, unknown> | undefined;
       const cmd = onTap?.innertubeCommand as Record<string, unknown> | undefined;
       const endpoint = cmd?.reelWatchEndpoint as Record<string, unknown> | undefined;
-      pushId(endpoint?.videoId);
+      pushItem(endpoint?.videoId, []);
     }
 
     const values = Object.values(record);
@@ -146,6 +207,13 @@ export function extractFeedVideoIdsFromInitialData(
   }
 
   return found;
+}
+
+export function extractFeedVideoIdsFromInitialData(
+  raw: unknown,
+  maxIds = MAX_FEED_PREFETCH_IDS,
+): string[] {
+  return extractFeedItemsFromInitialData(raw, maxIds).map((item) => item.videoId);
 }
 
 function readCandidatePlayerResponses(): unknown[] {
@@ -180,9 +248,9 @@ function readCandidatePlayerResponses(): unknown[] {
   return candidates;
 }
 
-function emitFeedVideoIds(): void {
+function emitFeedVideoIds(forceRescan = false): void {
   const app = document.querySelector('ytd-app') as YouTubeAppElement | null;
-  const sources: unknown[] = [];
+  const sources: object[] = [];
   if (app?.data && typeof app.data === 'object') {
     sources.push(app.data);
   }
@@ -192,12 +260,17 @@ function emitFeedVideoIds(): void {
   }
 
   for (const source of sources) {
-    const videoIds = extractFeedVideoIdsFromInitialData(source, MAX_FEED_PREFETCH_IDS);
-    if (videoIds.length > 0) {
-      const signature = `${window.location.href}|${videoIds.join(',')}`;
+    if (!forceRescan && scannedDataObjects.has(source)) {
+      return;
+    }
+    scannedDataObjects.add(source);
+
+    const items = extractFeedItemsFromInitialData(source, MAX_FEED_PREFETCH_IDS);
+    if (items.length > 0) {
+      const signature = `${window.location.href}|${items.map((i) => i.videoId).join(',')}`;
       if (signature !== lastFeedSignature) {
         lastFeedSignature = signature;
-        window.postMessage({ type: MSG_FEED_VIDEO_IDS, videoIds }, YOUTUBE_ORIGIN);
+        window.postMessage({ type: MSG_FEED_VIDEO_IDS, items }, YOUTUBE_ORIGIN);
       }
       return;
     }
@@ -223,9 +296,9 @@ function emitMatchingPlayerMetadata(allowBareFallback: boolean): boolean {
   return false;
 }
 
-function scheduleMetadataRead(): void {
+function scheduleMetadataRead(forceFeedRescan = false): void {
   clearPendingTimers();
-  emitFeedVideoIds();
+  emitFeedVideoIds(forceFeedRescan);
 
   if (emitMatchingPlayerMetadata(false)) {
     return;
@@ -238,7 +311,7 @@ function scheduleMetadataRead(): void {
     }
     const isFinalAttempt = index === lastIndex;
     const timerId = window.setTimeout(() => {
-      emitFeedVideoIds();
+      emitFeedVideoIds(false);
       if (emitMatchingPlayerMetadata(isFinalAttempt)) {
         clearPendingTimers();
       }
@@ -248,15 +321,15 @@ function scheduleMetadataRead(): void {
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-  document.addEventListener('yt-navigate-finish', scheduleMetadataRead);
-  document.addEventListener('yt-page-data-updated', scheduleMetadataRead);
-  document.addEventListener('yt-player-updated', scheduleMetadataRead);
-  document.addEventListener('DOMContentLoaded', scheduleMetadataRead);
+  document.addEventListener('yt-navigate-finish', () => scheduleMetadataRead(true));
+  document.addEventListener('yt-page-data-updated', () => scheduleMetadataRead(false));
+  document.addEventListener('yt-player-updated', () => scheduleMetadataRead(false));
+  document.addEventListener('DOMContentLoaded', () => scheduleMetadataRead(false));
   document.addEventListener(
     'loadedmetadata',
     (event: Event) => {
       if (event.target instanceof HTMLVideoElement) {
-        scheduleMetadataRead();
+        scheduleMetadataRead(false);
       }
     },
     true,
@@ -272,9 +345,9 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       (event.data as Record<string, unknown>).type === MSG_REQUEST_METADATA
     ) {
       lastFeedSignature = '';
-      scheduleMetadataRead();
+      scheduleMetadataRead(true);
     }
   });
 
-  scheduleMetadataRead();
+  scheduleMetadataRead(false);
 }

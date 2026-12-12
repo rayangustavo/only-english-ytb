@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractFeedItemsFromInitialData,
   extractFeedVideoIdsFromInitialData,
   selectBestPlayerMetadata,
 } from '../../src/content/main-bridge';
@@ -38,16 +39,52 @@ describe('selectBestPlayerMetadata', () => {
   });
 });
 
-describe('extractFeedVideoIdsFromInitialData', () => {
-  it('extracts deduplicated video IDs from videoRenderer, lockupViewModel, and shortsLockupViewModel in order', () => {
+describe('extractFeedItemsFromInitialData', () => {
+  it('extracts deduplicated video IDs and channel keys from videoRenderer, lockupViewModel, and shortsLockupViewModel', () => {
     const sampleInitialData = {
       contents: {
         items: [
-          { videoRenderer: { videoId: 'd56mG7DezGs' } },
+          {
+            videoRenderer: {
+              videoId: 'd56mG7DezGs',
+              ownerText: {
+                runs: [
+                  {
+                    navigationEndpoint: {
+                      browseEndpoint: {
+                        browseId: 'UCWv7vMbMWH4-V0ZXdmDpPBA',
+                        canonicalBaseUrl: '/@ProgrammingWithMosh',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
           {
             lockupViewModel: {
               contentId: 'JQ9DVTD6fGw',
               contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+              metadata: {
+                lockupMetadataViewModel: {
+                  image: {
+                    decoratedAvatarViewModel: {
+                      rendererContext: {
+                        commandContext: {
+                          onTap: {
+                            innertubeCommand: {
+                              browseEndpoint: {
+                                browseId: 'UCsBjURrPoezykLs9EqgamOA',
+                                canonicalBaseUrl: '/@Fireship',
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
             },
           },
           {
@@ -69,6 +106,21 @@ describe('extractFeedVideoIdsFromInitialData', () => {
         ],
       },
     };
+
+    expect(extractFeedItemsFromInitialData(sampleInitialData)).toEqual([
+      {
+        videoId: 'd56mG7DezGs',
+        channelKeys: ['UCWv7vMbMWH4-V0ZXdmDpPBA', '@programmingwithmosh'],
+      },
+      {
+        videoId: 'JQ9DVTD6fGw',
+        channelKeys: ['UCsBjURrPoezykLs9EqgamOA', '@fireship'],
+      },
+      {
+        videoId: '77QG4eYW9s0',
+        channelKeys: [],
+      },
+    ]);
 
     expect(extractFeedVideoIdsFromInitialData(sampleInitialData)).toEqual([
       'd56mG7DezGs',

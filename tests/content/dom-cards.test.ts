@@ -13,7 +13,7 @@ import {
   updateEmptyShelves,
   updateStatusPill,
 } from '../../src/content/dom-actions';
-import { findVideoCards } from '../../src/content/dom-cards';
+import { findVideoCards, hasRelevantCardMutations } from '../../src/content/dom-cards';
 import type { ClassificationResult } from '../../src/core/types';
 
 function createElementWithHref(tag: string, href: string): HTMLElement {
@@ -190,5 +190,33 @@ describe('DOM card extraction and actions', () => {
     pill?.querySelector<HTMLButtonElement>('.oey-status-pill__pause')?.click();
     expect(onAllowActiveChannel).toHaveBeenCalledTimes(1);
     expect(onTogglePause).toHaveBeenCalledTimes(1);
+  });
+
+  it('filters out irrelevant player, comment, and text-only mutations in hasRelevantCardMutations', () => {
+    const player = document.createElement('div');
+    player.id = 'movie_player';
+    const playerInner = document.createElement('div');
+    player.appendChild(playerInner);
+
+    const feed = document.createElement('div');
+    document.body.append(player, feed);
+
+    const textOnly = {
+      target: feed,
+      addedNodes: [document.createTextNode('12:34')],
+    } as unknown as MutationRecord;
+    expect(hasRelevantCardMutations([textOnly])).toBe(false);
+
+    const insidePlayer = {
+      target: playerInner,
+      addedNodes: [document.createElement('span')],
+    } as unknown as MutationRecord;
+    expect(hasRelevantCardMutations([insidePlayer])).toBe(false);
+
+    const newCardInFeed = {
+      target: feed,
+      addedNodes: [document.createElement('ytd-rich-item-renderer')],
+    } as unknown as MutationRecord;
+    expect(hasRelevantCardMutations([newCardInFeed])).toBe(true);
   });
 });

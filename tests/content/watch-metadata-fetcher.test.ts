@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WatchMetadataFetcher, type WatchFetchImpl } from '../../src/content/watch-metadata-fetcher';
+import {
+  WatchMetadataFetcher,
+  type WatchFetchImpl,
+  type WatchFetchResponseLike,
+} from '../../src/content/watch-metadata-fetcher';
 
 function makeWatchHtml(videoId: string, lang = 'en'): string {
   const payload = {
@@ -40,6 +44,120 @@ describe('WatchMetadataFetcher', () => {
     expect(r2).toEqual(r1);
   });
 
+  it('streams HTML and cancels the stream immediately after ytInitialPlayerResponse closes', async () => {
+    const encoder = new TextEncoder();
+    const chunks = [
+      encoder.encode('<html><head></head><script>var ytInitialPlayerResponse = '),
+      encoder.encode(
+        JSON.stringify({
+          videoDetails: { videoId: 'd56mG7DezGs', channelId: 'UCWv7vMbMWH4-V0ZXdmDpPBA' },
+          captions: {
+            playerCaptionsTracklistRenderer: {
+              defaultAudioTrackIndex: 0,
+              audioTracks: [{}],
+              captionTracks: [{ vssId: 'a.en', languageCode: 'en', kind: 'asr' }],
+            },
+          },
+        }),
+      ),
+      encoder.encode(';</script><script>var ytInitialData = {"tail": 1};</script>'),
+      encoder.encode('<div>trailing chunk that should never be pulled</div>'),
+    ];
+
+    let pulledChunks = 0;
+    let streamCancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = chunks[pulledChunks];
+        if (next) {
+          pulledChunks += 1;
+          controller.enqueue(next);
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+
+    const fetchImpl: WatchFetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      body,
+      text: async () => {
+        throw new Error('Should not fall back to text() when streaming body is available');
+      },
+    }));
+
+    const fetcher = new WatchMetadataFetcher({ fetchImpl, minIntervalMs: 0 });
+    const dto = await fetcher.fetchVideoMetadata('d56mG7DezGs');
+
+    expect(dto?.videoId).toBe('d56mG7DezGs');
+    expect(streamCancelled).toBe(true);
+    expect(pulledChunks).toBeLessThan(chunks.length);
+    expect(fetcher.isCircuitOpen()).toBe(false);
+  });
+
+  it('aborts in-flight requests on clearQueue without tripping the circuit breaker', async () => {
+    let observedAbort = false;
+    const fetchImpl: WatchFetchImpl = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<WatchFetchResponseLike>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            observedAbort = true;
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    );
+
+    const fetcher = new WatchMetadataFetcher({ fetchImpl, maxConcurrent: 2, minIntervalMs: 0 });
+    const p1 = fetcher.fetchVideoMetadata('aaaaaaaaaaa');
+    const p2 = fetcher.fetchVideoMetadata('bbbbbbbbbbb');
+    const p3 = fetcher.fetchVideoMetadata('ccccccccccc');
+
+    fetcher.clearQueue();
+    const results = await Promise.all([p1, p2, p3]);
+    expect(results).toEqual([null, null, null]);
+    expect(observedAbort).toBe(true);
+    expect(fetcher.isCircuitOpen()).toBe(false);
+  });
+
+  it('cancels queued videos matching a predicate before they start fetching', async () => {
+    let releaseFirst: () => void = () => {};
+    const started: string[] = [];
+
+    const fetchImpl: WatchFetchImpl = vi.fn(async (url) => {
+      const vid = new URL(url).searchParams.get('v') ?? '';
+      started.push(vid);
+      if (vid === 'aaaaaaaaaaa') {
+        await new Promise<void>((r) => {
+          releaseFirst = r;
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => makeWatchHtml(vid, 'en'),
+      };
+    });
+
+    const fetcher = new WatchMetadataFetcher({ fetchImpl, maxConcurrent: 1, minIntervalMs: 0 });
+    const p1 = fetcher.fetchVideoMetadata('aaaaaaaaaaa');
+    const p2 = fetcher.fetchVideoMetadata('bbbbbbbbbbb');
+    const p3 = fetcher.fetchVideoMetadata('ccccccccccc');
+
+    const cancelled = fetcher.cancelQueued((vid) => vid === 'bbbbbbbbbbb');
+    expect(cancelled).toBe(1);
+
+    releaseFirst();
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(r1?.videoId).toBe('aaaaaaaaaaa');
+    expect(r2).toBeNull();
+    expect(r3?.videoId).toBe('ccccccccccc');
+    expect(started).toEqual(['aaaaaaaaaaa', 'ccccccccccc']);
+  });
+
   it('enforces max concurrency cap and rejects invalid videoIds without calling fetch', async () => {
     let active = 0;
     let peak = 0;
@@ -58,7 +176,7 @@ describe('WatchMetadataFetcher', () => {
 
     const fetcher = new WatchMetadataFetcher({
       fetchImpl,
-      maxConcurrent: 4,
+      maxConcurrent: 3,
       minIntervalMs: 0,
     });
 
@@ -71,10 +189,9 @@ describe('WatchMetadataFetcher', () => {
       fetcher.fetchVideoMetadata('ccccccccccc'),
       fetcher.fetchVideoMetadata('ddddddddddd'),
       fetcher.fetchVideoMetadata('eeeeeeeeeee'),
-      fetcher.fetchVideoMetadata('fffffffffff'),
     ]);
 
-    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeLessThanOrEqual(3);
     expect(results.every((r) => r !== null)).toBe(true);
   });
 

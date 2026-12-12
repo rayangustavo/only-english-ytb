@@ -12,18 +12,26 @@ export const MSG_REQUEST_METADATA = 'OEY_REQUEST_METADATA_V1';
 
 export const VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 
+const WATCH_QUERY_VID_REGEX = /[?&]v=([A-Za-z0-9_-]{11})(?:[&#]|$)/;
 const MAX_TRACKS = 100;
 const MAX_FEED_VIDEO_IDS = 40;
+const MAX_CHANNEL_KEYS_PER_ITEM = 4;
 const MAX_SHORT_STRING = 64;
+const MAX_CHANNEL_STRING = 128;
 
 export interface PlayerMetadataMessage {
   type: typeof MSG_PLAYER_METADATA;
   payload: PlayerMetadataDTO;
 }
 
+export interface FeedPrefetchItem {
+  videoId: string;
+  channelKeys: string[];
+}
+
 export interface FeedVideoIdsMessage {
   type: typeof MSG_FEED_VIDEO_IDS;
-  videoIds: string[];
+  items: FeedPrefetchItem[];
 }
 
 export interface RequestMetadataMessage {
@@ -43,6 +51,28 @@ export function parseVideoIdFromUrl(url: URL): string | null {
 }
 
 export function parseVideoIdFromHref(href: string): string | null {
+  // Zero-allocation fast path for relative YouTube links.
+  if (href.startsWith('/')) {
+    if (href.startsWith('/watch?')) {
+      const match = WATCH_QUERY_VID_REGEX.exec(href);
+      return match?.[1] ?? null;
+    }
+    if (href.startsWith('/shorts/')) {
+      const rest = href.slice('/shorts/'.length);
+      let end = rest.length;
+      for (let i = 0; i < rest.length; i++) {
+        const ch = rest[i];
+        if (ch === '/' || ch === '?' || ch === '#') {
+          end = i;
+          break;
+        }
+      }
+      const candidate = rest.slice(0, end);
+      return VIDEO_ID_REGEX.test(candidate) ? candidate : null;
+    }
+    return null;
+  }
+
   try {
     const url = new URL(href, YOUTUBE_ORIGIN);
     if (url.origin !== YOUTUBE_ORIGIN) {
@@ -176,7 +206,7 @@ export function validatePlayerMetadataMessage(
 
   let channelId: string | null = null;
   if (record.channelId !== null) {
-    if (!isShortString(record.channelId, 128)) {
+    if (!isShortString(record.channelId, MAX_CHANNEL_STRING)) {
       return null;
     }
     channelId = record.channelId;
@@ -212,10 +242,10 @@ export function validatePlayerMetadataMessage(
   };
 }
 
-export function validateFeedVideoIdsMessage(
+export function validateFeedPrefetchMessage(
   event: MessageEvent,
   expectedWindow: Window = window,
-): string[] | null {
+): FeedPrefetchItem[] | null {
   if (event.source !== expectedWindow || event.origin !== YOUTUBE_ORIGIN) {
     return null;
   }
@@ -227,20 +257,63 @@ export function validateFeedVideoIdsMessage(
   if (envelope.type !== MSG_FEED_VIDEO_IDS) {
     return null;
   }
-  if (!Array.isArray(envelope.videoIds) || envelope.videoIds.length > MAX_FEED_VIDEO_IDS) {
-    return null;
-  }
 
   const seen = new Set<string>();
-  const videoIds: string[] = [];
-  for (const item of envelope.videoIds) {
-    if (typeof item !== 'string' || !VIDEO_ID_REGEX.test(item)) {
+  const result: FeedPrefetchItem[] = [];
+
+  if (Array.isArray(envelope.items)) {
+    if (envelope.items.length > MAX_FEED_VIDEO_IDS) {
       return null;
     }
-    if (!seen.has(item)) {
-      seen.add(item);
-      videoIds.push(item);
+    for (const rawItem of envelope.items) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+        return null;
+      }
+      const record = rawItem as Record<string, unknown>;
+      if (typeof record.videoId !== 'string' || !VIDEO_ID_REGEX.test(record.videoId)) {
+        return null;
+      }
+      if (!Array.isArray(record.channelKeys) || record.channelKeys.length > MAX_CHANNEL_KEYS_PER_ITEM) {
+        return null;
+      }
+      const keys: string[] = [];
+      for (const key of record.channelKeys) {
+        if (!isShortString(key, MAX_CHANNEL_STRING)) {
+          return null;
+        }
+        keys.push(key);
+      }
+      if (!seen.has(record.videoId)) {
+        seen.add(record.videoId);
+        result.push({ videoId: record.videoId, channelKeys: keys });
+      }
     }
+    return result;
   }
-  return videoIds;
+
+  if (Array.isArray(envelope.videoIds)) {
+    if (envelope.videoIds.length > MAX_FEED_VIDEO_IDS) {
+      return null;
+    }
+    for (const item of envelope.videoIds) {
+      if (typeof item !== 'string' || !VIDEO_ID_REGEX.test(item)) {
+        return null;
+      }
+      if (!seen.has(item)) {
+        seen.add(item);
+        result.push({ videoId: item, channelKeys: [] });
+      }
+    }
+    return result;
+  }
+
+  return null;
+}
+
+export function validateFeedVideoIdsMessage(
+  event: MessageEvent,
+  expectedWindow: Window = window,
+): string[] | null {
+  const items = validateFeedPrefetchMessage(event, expectedWindow);
+  return items ? items.map((item) => item.videoId) : null;
 }

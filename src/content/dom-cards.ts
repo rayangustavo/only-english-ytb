@@ -14,10 +14,48 @@ const CARD_SELECTORS = [
   'ytd-reel-item-renderer',
 ].join(',');
 
+const IGNORED_MUTATION_ANCESTORS =
+  '#movie_player, #shorts-player, ytd-comments, ytd-live-chat-frame, #oey-status-pill, #oey-player-veil';
+
 export interface DomVideoCard {
   element: HTMLElement;
   videoId: string;
   channelKeys: string[];
+}
+
+interface CachedCardExtraction {
+  videoLink: HTMLAnchorElement;
+  href: string;
+  card: DomVideoCard;
+}
+
+const extractionCache = new WeakMap<HTMLElement, CachedCardExtraction>();
+
+export function hasRelevantCardMutations(records: readonly MutationRecord[]): boolean {
+  for (const record of records) {
+    if (record.addedNodes.length === 0) {
+      continue;
+    }
+
+    let hasAddedElement = false;
+    for (let i = 0; i < record.addedNodes.length; i++) {
+      if (record.addedNodes[i]?.nodeType === 1) {
+        hasAddedElement = true;
+        break;
+      }
+    }
+    if (!hasAddedElement) {
+      continue;
+    }
+
+    const target = record.target;
+    if (target instanceof HTMLElement && target.closest(IGNORED_MUTATION_ANCESTORS)) {
+      continue;
+    }
+
+    return true;
+  }
+  return false;
 }
 
 export function findVideoCards(root: ParentNode): DomVideoCard[] {
@@ -41,8 +79,21 @@ export function findVideoCards(root: ParentNode): DomVideoCard[] {
 }
 
 export function extractCardInfo(element: HTMLElement): DomVideoCard | null {
+  const cached = extractionCache.get(element);
+  if (
+    cached &&
+    cached.videoLink.isConnected &&
+    element.contains(cached.videoLink) &&
+    cached.videoLink.getAttribute('href') === cached.href &&
+    cached.card.channelKeys.length > 0
+  ) {
+    return cached.card;
+  }
+
   const links = element.querySelectorAll<HTMLAnchorElement>('a[href]');
   let videoId: string | null = null;
+  let videoLink: HTMLAnchorElement | null = null;
+  let videoHref = '';
   const channelKeySet = new Set<string>();
 
   for (const link of links) {
@@ -55,6 +106,8 @@ export function extractCardInfo(element: HTMLElement): DomVideoCard | null {
       const parsedId = parseVideoIdFromHref(href);
       if (parsedId !== null) {
         videoId = parsedId;
+        videoLink = link;
+        videoHref = href;
         continue;
       }
     }
@@ -72,13 +125,16 @@ export function extractCardInfo(element: HTMLElement): DomVideoCard | null {
     }
   }
 
-  if (videoId === null) {
+  if (videoId === null || videoLink === null) {
+    extractionCache.delete(element);
     return null;
   }
 
-  return {
+  const card: DomVideoCard = {
     element,
     videoId,
     channelKeys: Array.from(channelKeySet),
   };
+  extractionCache.set(element, { videoLink, href: videoHref, card });
+  return card;
 }

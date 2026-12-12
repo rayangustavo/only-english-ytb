@@ -7,11 +7,13 @@ import type {
 } from './types';
 
 const MAX_TRACKS = 100;
+const MAX_CAPTURED_JSON_CHARS = 2_000_000;
 const PLAYER_RESPONSE_MARKERS = [
   'var ytInitialPlayerResponse = ',
   'window["ytInitialPlayerResponse"] = ',
   'ytInitialPlayerResponse = ',
 ];
+const MAX_MARKER_OVERLAP = 48;
 
 export function hasAudioMetadataSignal(dto: PlayerMetadataDTO): boolean {
   if (dto.streamingAudioTracks.length > 0 || dto.captionTracks.length > 0) {
@@ -154,72 +156,156 @@ export function toPlayerMetadataDTOFromRaw(
   };
 }
 
-function extractBalancedJsonObject(source: string, startBraceIndex: number): string | null {
-  if (source[startBraceIndex] !== '{') {
-    return null;
+export class IncrementalPlayerResponseScanner {
+  private readonly expectedVideoId: string;
+  private state: 'searching' | 'waiting_brace' | 'capturing' | 'done' = 'searching';
+  private searchBuffer = '';
+  private capturedChunks: string[] = [];
+  private capturedChars = 0;
+  private depth = 0;
+  private inString = false;
+  private escaped = false;
+  private result: PlayerMetadataDTO | null = null;
+
+  constructor(expectedVideoId: string) {
+    this.expectedVideoId = expectedVideoId;
   }
 
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-
-  for (let i = startBraceIndex; i < source.length; i++) {
-    const ch = source[i];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inString = true;
-    } else if (ch === '{') {
-      depth += 1;
-    } else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return source.slice(startBraceIndex, i + 1);
-      }
-    }
+  isDone(): boolean {
+    return this.state === 'done';
   }
 
-  return null;
+  getResult(): PlayerMetadataDTO | null {
+    return this.result;
+  }
+
+  push(chunk: string): PlayerMetadataDTO | null {
+    if (this.state === 'done' || chunk.length === 0) {
+      return this.result;
+    }
+
+    let remaining = chunk;
+    while (remaining.length > 0 && this.state !== 'done') {
+      if (this.state === 'searching') {
+        const combined = this.searchBuffer + remaining;
+        let earliestIndex = -1;
+        let matchedLen = 0;
+
+        for (const marker of PLAYER_RESPONSE_MARKERS) {
+          const idx = combined.indexOf(marker);
+          if (idx !== -1 && (earliestIndex === -1 || idx < earliestIndex)) {
+            earliestIndex = idx;
+            matchedLen = marker.length;
+          }
+        }
+
+        if (earliestIndex === -1) {
+          this.searchBuffer =
+            combined.length > MAX_MARKER_OVERLAP
+              ? combined.slice(combined.length - MAX_MARKER_OVERLAP)
+              : combined;
+          return null;
+        }
+
+        this.searchBuffer = '';
+        remaining = combined.slice(earliestIndex + matchedLen);
+        this.state = 'waiting_brace';
+        continue;
+      }
+
+      if (this.state === 'waiting_brace') {
+        const braceIndex = remaining.indexOf('{');
+        if (braceIndex === -1) {
+          return null;
+        }
+        remaining = remaining.slice(braceIndex);
+        this.state = 'capturing';
+        this.capturedChunks = [];
+        this.capturedChars = 0;
+        this.depth = 0;
+        this.inString = false;
+        this.escaped = false;
+        continue;
+      }
+
+      if (this.state === 'capturing') {
+        let closedAt = -1;
+        for (let i = 0; i < remaining.length; i++) {
+          const ch = remaining[i];
+          if (this.inString) {
+            if (this.escaped) {
+              this.escaped = false;
+            } else if (ch === '\\') {
+              this.escaped = true;
+            } else if (ch === '"') {
+              this.inString = false;
+            }
+            continue;
+          }
+
+          if (ch === '"') {
+            this.inString = true;
+          } else if (ch === '{') {
+            this.depth += 1;
+          } else if (ch === '}') {
+            this.depth -= 1;
+            if (this.depth === 0) {
+              closedAt = i;
+              break;
+            }
+          }
+        }
+
+        if (closedAt === -1) {
+          this.capturedChars += remaining.length;
+          if (this.capturedChars > MAX_CAPTURED_JSON_CHARS) {
+            this.resetToSearching();
+            return null;
+          }
+          this.capturedChunks.push(remaining);
+          return null;
+        }
+
+        this.capturedChunks.push(remaining.slice(0, closedAt + 1));
+        const jsonText = this.capturedChunks.join('');
+        const tail = remaining.slice(closedAt + 1);
+
+        try {
+          const parsed: unknown = JSON.parse(jsonText);
+          const dto = toPlayerMetadataDTOFromRaw(parsed, this.expectedVideoId);
+          if (dto) {
+            this.result = dto;
+            this.state = 'done';
+            this.capturedChunks = [];
+            return dto;
+          }
+        } catch {
+          // Not valid JSON; continue searching in the remaining stream.
+        }
+
+        this.resetToSearching();
+        remaining = tail;
+      }
+    }
+
+    return this.result;
+  }
+
+  private resetToSearching(): void {
+    this.state = 'searching';
+    this.searchBuffer = '';
+    this.capturedChunks = [];
+    this.capturedChars = 0;
+    this.depth = 0;
+    this.inString = false;
+    this.escaped = false;
+  }
 }
 
 export function extractPlayerResponseFromWatchHtml(
   html: string,
   expectedVideoId: string,
 ): PlayerMetadataDTO | null {
-  for (const marker of PLAYER_RESPONSE_MARKERS) {
-    let searchFrom = 0;
-    while (searchFrom < html.length) {
-      const markerIndex = html.indexOf(marker, searchFrom);
-      if (markerIndex === -1) {
-        break;
-      }
-      const braceStart = html.indexOf('{', markerIndex + marker.length - 1);
-      if (braceStart === -1) {
-        break;
-      }
-      const jsonText = extractBalancedJsonObject(html, braceStart);
-      if (jsonText) {
-        try {
-          const parsed: unknown = JSON.parse(jsonText);
-          const dto = toPlayerMetadataDTOFromRaw(parsed, expectedVideoId);
-          if (dto) {
-            return dto;
-          }
-        } catch {
-          // Continue scanning if this match was not valid JSON.
-        }
-      }
-      searchFrom = markerIndex + marker.length;
-    }
-  }
-  return null;
+  const scanner = new IncrementalPlayerResponseScanner(expectedVideoId);
+  return scanner.push(html);
 }

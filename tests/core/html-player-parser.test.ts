@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyPlayerMetadata } from '../../src/core/classifier';
 import {
+  IncrementalPlayerResponseScanner,
   extractPlayerResponseFromWatchHtml,
   toPlayerMetadataDTOFromRaw,
 } from '../../src/core/html-player-parser';
@@ -47,6 +48,42 @@ describe('extractPlayerResponseFromWatchHtml', () => {
       source: 'audio_track_original',
       isReliableAudioSignal: true,
     });
+  });
+
+  it('IncrementalPlayerResponseScanner handles tiny split chunks across marker and stops before trailing ytInitialData', () => {
+    const payload = {
+      videoDetails: {
+        videoId: 'd56mG7DezGs',
+        channelId: 'UCWv7vMbMWH4-V0ZXdmDpPBA',
+        title: 'Escaped \\"quote\\" and {brace}',
+      },
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          defaultAudioTrackIndex: 0,
+          audioTracks: [{}],
+          captionTracks: [{ vssId: 'a.en', languageCode: 'en', kind: 'asr' }],
+        },
+      },
+    };
+    const prefix = `<html><head></head><script>var ytInitialPlayerResponse = ${JSON.stringify(payload)};</script>`;
+    const hugeTail = `<script>var ytInitialData = {"huge":"${'x'.repeat(10000)}"};</script>`;
+    const full = prefix + hugeTail;
+
+    const scanner = new IncrementalPlayerResponseScanner('d56mG7DezGs');
+    let consumedChars = 0;
+    for (let i = 0; i < full.length; i += 7) {
+      const chunk = full.slice(i, i + 7);
+      consumedChars += chunk.length;
+      const dto = scanner.push(chunk);
+      if (dto && scanner.isDone()) {
+        break;
+      }
+    }
+
+    expect(scanner.isDone()).toBe(true);
+    expect(consumedChars).toBeLessThan(prefix.length + 14);
+    expect(scanner.getResult()?.channelId).toBe('UCWv7vMbMWH4-V0ZXdmDpPBA');
+    expect(classifyPlayerMetadata(scanner.getResult()!).language).toBe('english');
   });
 
   it('prioritizes ASR caption tracks ahead of >100 manual subtitle tracks', () => {
