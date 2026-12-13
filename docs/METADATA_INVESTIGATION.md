@@ -318,3 +318,17 @@ Excerpt from `-VeVq64Fgw0` (Portuguese single-audio tutorial):
    - Unauthenticated `GET https://www.youtube.com/watch?v=<id>` (with `credentials: "omit"`) returned `200 OK` (~330–390 KB gzip) containing full `ytInitialPlayerResponse` (`defaultAudioTrackIndex`, `.4` original audio tracks, and ASR captions) for both standard videos (`d56mG7DezGs`, `-VeVq64Fgw0`) and Shorts (`77QG4eYW9s0`), without sending session cookies or recording watch history.
 3. **Opened `/watch` and `/shorts` pages can be classified directly on-page:** Because YouTube already loads `ytInitialPlayerResponse`, `ytd-watch-flexy.playerData`, and `#movie_player.getPlayerResponse()`, opened videos can be classified directly and cached locally by `videoId` alongside local channel lists (`allowedChannelIds`, `blockedChannelIds`).
 4. **No `/youtubei/v1/*` endpoints are called:** Only bounded, throttled, viewport-scoped same-origin `GET https://www.youtube.com/watch?v=<id>` (`credentials: "omit"`) lookups are used for uncached visible feed cards, backed by a circuit breaker on HTTP 429/403/network errors.
+
+---
+
+## Additional Undocumented Player & SPA Dependencies (v2)
+
+The following internal YouTube DOM APIs are undocumented and subject to change across YouTube web deployments. All call sites guard for presence, validate inputs, and degrade safely when absent.
+
+1. **Player audio track switching (`#movie_player` / `#shorts-player`):**
+   - Methods: `getAvailableAudioTracks()`, `getAudioTrack()`, `setAudioTrack(track)`.
+   - Track object property names vary across YouTube JS bundles (fields such as `id`, `audioTrackId`, `xtags`, `displayName`, `name`, `isAutoDubbed`, `isOriginal` may live at top-level or nested 1 level deep inside a minified property).
+   - `src/core/audio-track-selector.ts` inspects track objects defensively, prioritizes the exact original English track ID resolved from `PlayerMetadataDTO` (`.4` suffix, `!isAutoDubbed`), passes back the exact unmodified object reference to `setAudioTrack`, and enforces at most once per `videoId` per navigation so manual user track changes are respected.
+2. **Client-side SPA navigation (`ytd-app` `yt-navigate` event):**
+   - Dispatching `new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint: { commandMetadata: { webCommandMetadata: { url: '/watch?v=<id>', webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832 } }, watchEndpoint: { videoId: '<id>' } } } })` on `ytd-app` triggers YouTube's client-side router without a full page reload.
+   - Used strictly on unmodified primary-button clicks on inline replacement cards (`videoId` validated against `/^[A-Za-z0-9_-]{11}$/`), with an automatic `400 ms` fallback to `window.location.assign('/watch?v=<id>')` if the URL does not transition.

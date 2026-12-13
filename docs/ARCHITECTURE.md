@@ -40,8 +40,9 @@ flowchart LR
 
 Manifest V3 content scripts execute in an `ISOLATED` world that shares the DOM with YouTube but cannot read page-scoped JavaScript globals (`window.ytInitialPlayerResponse`) or custom-element methods (`#movie_player.getPlayerResponse()`).
 
-- **`MAIN` world (`src/content/main-bridge.ts`):** Minimal, read-only script declared in `manifest.json` with `"world": "MAIN"`. It has no access to Chrome extension APIs (`chrome.storage`). On document readiness and `yt-navigate-finish` (plus bounded player-ready retries), it reads only the already-loaded player response fields required for language extraction and posts a minimal sanitized DTO via `window.postMessage`.
-- **`ISOLATED` world (`src/content/controller.ts`):** Owns DOM observation, card extraction, classification, filtering, UI indicators, and `chrome.storage.local` persistence. Validates every message received from the `MAIN` world before processing.
+- **`MAIN` world (`src/content/main-bridge.ts`):** Minimal script declared in `manifest.json` with `"world": "MAIN"`. It has no access to Chrome extension APIs (`chrome.storage`). On document readiness and `yt-navigate-finish` (plus bounded player-ready retries), it reads already-loaded player response fields and posts minimal sanitized DTOs via `window.postMessage`. It also accepts validated commands from the `ISOLATED` world to switch an auto-dubbed English video back to its original English audio track (`OEY_FORCE_ORIGINAL_AUDIO_V1`, once per `videoId`) and to dispatch native SPA `yt-navigate` transitions for inline replacement card clicks (`OEY_NAVIGATE_VIDEO_V1`).
+- **`ISOLATED` world (`src/content/controller.ts`):** Owns DOM observation, card extraction, classification, filtering, UI indicators, daily Homepage immersion metrics, live `chrome.storage.onChanged` synchronization, and `chrome.storage.local` persistence. Validates every message received from the `MAIN` world before processing.
+- **Toolbar Popup (`src/popup/popup.html`, `popup.css`, `popup.ts`):** Minimal MV3 action popup built with pure DOM APIs (`document.createElement` / `textContent`, zero `innerHTML`, zero `fetch`) reading/writing `chrome.storage.local` via `LocalStore` to manage toggles, channel lists (`blockedChannelIds`, `allowedChannelIds`, learned English channels), cache maintenance, and 30-day local Homepage immersion metrics.
 
 ---
 
@@ -190,6 +191,8 @@ YouTube navigates client-side without full page reloads and recycles custom elem
 | `streamingData.adaptiveFormats[].audioTrack` (`id`, `isAutoDubbed`) | Internal JSON schema | Multi-audio original track resolution (`.4` vs `.10`) | Falls back to `defaultAudioTrackIndex` or single ASR; else `unknown` |
 | `captions.playerCaptionsTracklistRenderer` (`defaultAudioTrackIndex`, `audioTracks`, `captionTracks`) | Internal JSON schema | Original track index & single-audio ASR language (`kind: "asr"`) | Fails closed to `unknown` |
 | `yt-navigate-finish` | Custom DOM event | Detecting YouTube SPA route transitions | Backup URL change check inside `MutationObserver` |
+| `yt-navigate` on `ytd-app` | Custom DOM event | Native SPA watch navigation from inline replacement cards | Automatic `400 ms` fallback to `window.location.assign('/watch?v=<id>')` |
+| `#movie_player` / `#shorts-player` `getAvailableAudioTracks()`, `getAudioTrack()`, `setAudioTrack()` | Player DOM methods | Switching AI auto-dubbed English videos back to original English audio track | Bounded retry; silent no-op if unavailable or already on original English |
 | `yt-lockup-view-model`, `ytd-video-renderer`, `ytd-rich-item-renderer`, `ytd-compact-video-renderer`, `ytm-shorts-lockup-view-model` | Custom DOM tags | Locating feed/search/related/Shorts cards & `videoId` links | Unmatched cards remain untouched until selectors are updated |
 
 All DOM and JSON accesses use defensive optional chaining and runtime type checks so YouTube schema changes never throw uncaught errors or break page playback.
