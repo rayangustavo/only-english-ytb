@@ -2,11 +2,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   MSG_FEED_VIDEO_IDS,
+  MSG_FORCE_ORIGINAL_AUDIO,
+  MSG_NAVIGATE_VIDEO,
   MSG_PLAYER_METADATA,
   YOUTUBE_ORIGIN,
   parseVideoIdFromHref,
   validateFeedPrefetchMessage,
   validateFeedVideoIdsMessage,
+  validateForceOriginalAudioMessage,
+  validateNavigateVideoMessage,
   validatePlayerMetadataMessage,
 } from '../../src/content/protocol';
 import { enMultiAudioEnLocale } from '../fixtures/player-metadata';
@@ -108,5 +112,47 @@ describe('protocol validation', () => {
       },
     });
     expect(validateFeedVideoIdsMessage(oversized, window)).toBeNull();
+  });
+
+  it('validates force-original-audio and navigate-video messages strictly', () => {
+    const audioEvt = createEvent({
+      data: {
+        type: MSG_FORCE_ORIGINAL_AUDIO,
+        videoId: 'd56mG7DezGs',
+        preferredTrackId: 'en-US.4',
+      },
+    });
+    expect(validateForceOriginalAudioMessage(audioEvt, 'd56mG7DezGs', window)).toEqual({
+      videoId: 'd56mG7DezGs',
+      preferredTrackId: 'en-US.4',
+    });
+    expect(validateForceOriginalAudioMessage(audioEvt, '77QG4eYW9s0', window)).toBeNull();
+    expect(
+      validateForceOriginalAudioMessage(
+        createEvent({
+          origin: 'https://evil.example',
+          data: { type: MSG_FORCE_ORIGINAL_AUDIO, videoId: 'd56mG7DezGs', preferredTrackId: null },
+        }),
+        'd56mG7DezGs',
+        window,
+      ),
+    ).toBeNull();
+
+    const navEvt = createEvent({
+      data: { type: MSG_NAVIGATE_VIDEO, videoId: 'd56mG7DezGs' },
+    });
+    expect(validateNavigateVideoMessage(navEvt, window)).toBe('d56mG7DezGs');
+    expect(
+      validateNavigateVideoMessage(
+        createEvent({ data: { type: MSG_NAVIGATE_VIDEO, videoId: 'bad' } }),
+        window,
+      ),
+    ).toBeNull();
+    expect(
+      validateNavigateVideoMessage(
+        createEvent({ source: null, data: { type: MSG_NAVIGATE_VIDEO, videoId: 'd56mG7DezGs' } }),
+        window,
+      ),
+    ).toBeNull();
   });
 });

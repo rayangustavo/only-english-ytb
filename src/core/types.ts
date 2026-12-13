@@ -66,8 +66,48 @@ export interface ClassificationResult {
 export interface FilterPolicy {
   mode: 'strict';
   enabled: boolean;
+  enableInlineReplacements: boolean;
+  forceOriginalEnglishAudio: boolean;
   allowedChannelIds: readonly string[];
   blockedChannelIds: readonly string[];
+}
+
+export type HomeMetricOutcome = 'english' | 'non_english';
+
+export interface DailyImmersionBucket {
+  date: string;
+  englishCount: number;
+  nonEnglishCount: number;
+}
+
+export interface ImmersionMetricsState {
+  days: DailyImmersionBucket[];
+  seenTodayDate: string | null;
+  seenTodayVideoIds: string[];
+}
+
+export interface ImmersionPeriodStats {
+  englishCount: number;
+  nonEnglishCount: number;
+  total: number;
+  englishPercent: number | null;
+}
+
+export interface DailyImmersionPoint {
+  date: string;
+  englishCount: number;
+  nonEnglishCount: number;
+  total: number;
+  englishPercent: number | null;
+}
+
+export interface ImmersionSummary {
+  todayDate: string;
+  today: ImmersionPeriodStats;
+  last7Days: ImmersionPeriodStats;
+  previous7Days: ImmersionPeriodStats;
+  trendDeltaPercent: number | null;
+  dailySeries: DailyImmersionPoint[];
 }
 
 export type FilterDecisionReason =

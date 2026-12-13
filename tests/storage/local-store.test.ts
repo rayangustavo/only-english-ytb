@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CACHE_STORAGE_KEY,
   LocalStore,
+  METRICS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
   type StorageBackend,
 } from '../../src/storage/local-store';
@@ -191,9 +192,101 @@ describe('LocalStore', () => {
     expect(store.getSettings()).toEqual({
       mode: 'strict',
       enabled: true,
+      enableInlineReplacements: true,
+      forceOriginalEnglishAudio: true,
       allowedChannelIds: [],
       blockedChannelIds: [],
     });
     expect(store.getCachedClassification('d56mG7DezGs')).toBeNull();
+  });
+
+  it('supports removing channels, clearing caches, recording metrics, and syncing external changes', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
+    await store.load();
+
+    await store.addAllowedChannels(['@veritasium']);
+    await store.recordConfirmedNonEnglishForChannels(['@canalbr'], 'aaaaaaaaaaa');
+    await store.recordConfirmedNonEnglishForChannels(['@canalbr'], 'bbbbbbbbbbb');
+    await store.recordConfirmedEnglishForChannels(['@fireship'], 'ccccccccccc');
+    await store.recordConfirmedEnglishForChannels(['@fireship'], 'ddddddddddd');
+
+    expect(store.getSettings().blockedChannelIds).toEqual(['@canalbr']);
+    expect(store.getLearnedEnglishChannels()).toEqual(['@fireship']);
+
+    // Removing a blocked channel also clears strikes so a single future video will not re-block it.
+    await store.removeBlockedChannel('@canalbr');
+    expect(store.getSettings().blockedChannelIds).toEqual([]);
+    expect(await store.recordConfirmedNonEnglishForChannels(['@canalbr'], 'eeeeeeeeeee')).toBe(
+      false,
+    );
+
+    await store.removeAllowedChannel('@veritasium');
+    expect(store.getSettings().allowedChannelIds).toEqual([]);
+
+    expect(await store.removeLearnedEnglishChannel('@fireship')).toBe(true);
+    expect(store.getLearnedEnglishChannels()).toEqual([]);
+
+    await store.setCachedClassification(
+      'aaaaaaaaaaa',
+      {
+        language: 'english',
+        rawCode: 'en',
+        source: 'audio_track_original',
+        isReliableAudioSignal: true,
+      },
+      1000,
+    );
+    await store.setTopicCandidates(
+      'programming',
+      [
+        {
+          videoId: 'd56mG7DezGs',
+          title: 'TypeScript Tips',
+          channelName: 'Fireship',
+          channelUrl: '/@fireship',
+          channelKeys: ['@fireship'],
+          avatarUrl: null,
+          durationText: '4:00',
+          viewsText: '100K views',
+          publishedText: '2 days ago',
+        },
+      ],
+      1000,
+    );
+    expect(store.getCacheStats()).toEqual({ videoCount: 1, topicCount: 1 });
+
+    await store.clearVideoCache();
+    expect(store.getCacheStats()).toEqual({ videoCount: 0, topicCount: 1 });
+    await store.clearTopicCache();
+    expect(store.getCacheStats()).toEqual({ videoCount: 0, topicCount: 0 });
+
+    const ts = new Date(2026, 6, 15, 12, 0, 0).getTime();
+    expect(await store.recordHomeVideoMetric('aaaaaaaaaaa', 'english', ts)).toBe(true);
+    expect(await store.recordHomeVideoMetric('aaaaaaaaaaa', 'english', ts)).toBe(false);
+    expect(store.getMetricsState().days).toHaveLength(1);
+
+    const diff = store.applyExternalChanges({
+      [SETTINGS_STORAGE_KEY]: {
+        newValue: {
+          mode: 'strict',
+          enabled: false,
+          enableInlineReplacements: false,
+          forceOriginalEnglishAudio: false,
+          allowedChannelIds: ['@3blue1brown'],
+          blockedChannelIds: [],
+        },
+      },
+      [METRICS_STORAGE_KEY]: {
+        newValue: { days: [], seenTodayDate: null, seenTodayVideoIds: [] },
+      },
+    });
+    expect(diff.settingsChanged).toBe(true);
+    expect(diff.metricsChanged).toBe(true);
+    expect(store.getSettings().enabled).toBe(false);
+    expect(store.getSettings().enableInlineReplacements).toBe(false);
+    expect(store.getSettings().forceOriginalEnglishAudio).toBe(false);
+    expect(store.getSettings().allowedChannelIds).toEqual(['@3blue1brown']);
+    expect(store.getMetricsState().days).toEqual([]);
   });
 });

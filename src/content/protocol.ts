@@ -9,6 +9,8 @@ export const YOUTUBE_ORIGIN = 'https://www.youtube.com';
 export const MSG_PLAYER_METADATA = 'OEY_PLAYER_METADATA_V1';
 export const MSG_FEED_VIDEO_IDS = 'OEY_FEED_VIDEO_IDS_V1';
 export const MSG_REQUEST_METADATA = 'OEY_REQUEST_METADATA_V1';
+export const MSG_FORCE_ORIGINAL_AUDIO = 'OEY_FORCE_ORIGINAL_AUDIO_V1';
+export const MSG_NAVIGATE_VIDEO = 'OEY_NAVIGATE_VIDEO_V1';
 
 export const VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 
@@ -36,6 +38,17 @@ export interface FeedVideoIdsMessage {
 
 export interface RequestMetadataMessage {
   type: typeof MSG_REQUEST_METADATA;
+}
+
+export interface ForceOriginalAudioMessage {
+  type: typeof MSG_FORCE_ORIGINAL_AUDIO;
+  videoId: string;
+  preferredTrackId: string | null;
+}
+
+export interface NavigateVideoMessage {
+  type: typeof MSG_NAVIGATE_VIDEO;
+  videoId: string;
 }
 
 export function parseVideoIdFromUrl(url: URL): string | null {
@@ -316,4 +329,55 @@ export function validateFeedVideoIdsMessage(
 ): string[] | null {
   const items = validateFeedPrefetchMessage(event, expectedWindow);
   return items ? items.map((item) => item.videoId) : null;
+}
+
+export function validateForceOriginalAudioMessage(
+  event: MessageEvent,
+  expectedVideoId: string | null,
+  expectedWindow: Window = window,
+): { videoId: string; preferredTrackId: string | null } | null {
+  if (event.source !== expectedWindow || event.origin !== YOUTUBE_ORIGIN) {
+    return null;
+  }
+  if (!event.data || typeof event.data !== 'object' || Array.isArray(event.data)) {
+    return null;
+  }
+  const envelope = event.data as Record<string, unknown>;
+  if (envelope.type !== MSG_FORCE_ORIGINAL_AUDIO) {
+    return null;
+  }
+  if (typeof envelope.videoId !== 'string' || !VIDEO_ID_REGEX.test(envelope.videoId)) {
+    return null;
+  }
+  if (expectedVideoId !== null && envelope.videoId !== expectedVideoId) {
+    return null;
+  }
+  let preferredTrackId: string | null = null;
+  if (envelope.preferredTrackId !== undefined && envelope.preferredTrackId !== null) {
+    if (!isShortString(envelope.preferredTrackId)) {
+      return null;
+    }
+    preferredTrackId = envelope.preferredTrackId;
+  }
+  return { videoId: envelope.videoId, preferredTrackId };
+}
+
+export function validateNavigateVideoMessage(
+  event: MessageEvent,
+  expectedWindow: Window = window,
+): string | null {
+  if (event.source !== expectedWindow || event.origin !== YOUTUBE_ORIGIN) {
+    return null;
+  }
+  if (!event.data || typeof event.data !== 'object' || Array.isArray(event.data)) {
+    return null;
+  }
+  const envelope = event.data as Record<string, unknown>;
+  if (envelope.type !== MSG_NAVIGATE_VIDEO) {
+    return null;
+  }
+  if (typeof envelope.videoId !== 'string' || !VIDEO_ID_REGEX.test(envelope.videoId)) {
+    return null;
+  }
+  return envelope.videoId;
 }

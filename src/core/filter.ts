@@ -4,6 +4,8 @@ import type { ClassificationResult, FilterDecision, FilterPolicy } from './types
 export const DEFAULT_FILTER_POLICY: FilterPolicy = {
   mode: 'strict',
   enabled: true,
+  enableInlineReplacements: true,
+  forceOriginalEnglishAudio: true,
   allowedChannelIds: [],
   blockedChannelIds: [],
 };

@@ -34,8 +34,7 @@ describe('evaluateFilterDecision', () => {
 
   it('allows hidden or unknown videos when channel ID or handle is allowlisted', () => {
     const policy: FilterPolicy = {
-      mode: 'strict',
-      enabled: true,
+      ...DEFAULT_FILTER_POLICY,
       allowedChannelIds: ['UCWv7vMbMWH4-V0ZXdmDpPBA', '/@Fireship'],
       blockedChannelIds: [],
     };
@@ -61,8 +60,7 @@ describe('evaluateFilterDecision', () => {
 
   it('hides videos from locally blocked channels even before inspecting individual video audio', () => {
     const policy: FilterPolicy = {
-      mode: 'strict',
-      enabled: true,
+      ...DEFAULT_FILTER_POLICY,
       allowedChannelIds: [],
       blockedChannelIds: ['@canalbr', 'UC0000000000000000000002'],
     };
@@ -78,7 +76,7 @@ describe('evaluateFilterDecision', () => {
 
   it('shows all videos when filtering is disabled', () => {
     const paused: FilterPolicy = {
-      mode: 'strict',
+      ...DEFAULT_FILTER_POLICY,
       enabled: false,
       allowedChannelIds: [],
       blockedChannelIds: ['@canalbr'],
