@@ -43,8 +43,6 @@ import { type DomVideoCard, findVideoCards, hasRelevantCardMutations } from './d
 import {
   clearInlineReplacements,
   mountLockedInlineReplacements,
-  swapSingleReplacementCard,
-  syncInlineDismissButtons,
 } from './inline-cards';
 import {
   type FeedPrefetchItem,
@@ -115,8 +113,6 @@ export class YouTubeFilterController {
   private stageCommitting = false;
   private skeletonDelayTimer: number | null = null;
   private stageMaxWaitTimer: number | null = null;
-  private replacementPool: ReplacementVideoCandidate[] = [];
-  private mountedReplacementIds = new Set<string>();
 
   private scanFrameId: number | null = null;
   private fallbackFetchTimer: number | null = null;
@@ -198,8 +194,6 @@ export class YouTubeFilterController {
     this.stageState = createInitialStageState();
     this.stageTimedOut = false;
     this.stageCommitting = false;
-    this.replacementPool = [];
-    this.mountedReplacementIds.clear();
     hideSurfaceSkeleton(document);
     clearInlineReplacements(document);
 
@@ -238,7 +232,6 @@ export class YouTubeFilterController {
     }
 
     const prevEnableInline = this.policy.enableInlineReplacements;
-    const prevShowDismiss = this.policy.showInlineDismissButton;
     const prevForceAudio = this.policy.forceOriginalEnglishAudio;
     const diff = this.store.applyExternalChanges(changes);
 
@@ -252,12 +245,6 @@ export class YouTubeFilterController {
         clearInlineReplacements(document);
       } else if (!prevEnableInline && supportsInlineReplacements(this.currentSurface)) {
         this.resetSurfaceStage(this.currentSurface);
-      } else if (prevShowDismiss !== this.policy.showInlineDismissButton) {
-        syncInlineDismissButtons(
-          document,
-          this.policy.showInlineDismissButton,
-          this.handleDismissReplacement,
-        );
       }
       if (
         !prevForceAudio &&
@@ -799,38 +786,6 @@ export class YouTubeFilterController {
     }
   }
 
-  private readonly handleDismissReplacement = (videoId: string, cardEl: HTMLElement): void => {
-    this.replacements.dismissVideo(videoId);
-    this.mountedReplacementIds.delete(videoId);
-
-    // Swap strictly in-place so no other card on the page moves.
-    let nextCandidate: ReplacementVideoCandidate | null = null;
-    while (this.replacementPool.length > 0) {
-      const candidate = this.replacementPool.shift();
-      if (
-        candidate &&
-        !this.replacements.isDismissed(candidate.videoId) &&
-        !this.mountedReplacementIds.has(candidate.videoId)
-      ) {
-        nextCandidate = candidate;
-        break;
-      }
-    }
-
-    if (nextCandidate) {
-      this.mountedReplacementIds.add(nextCandidate.videoId);
-      void this.store.markReplacementsShown([nextCandidate.videoId]);
-    }
-    swapSingleReplacementCard(
-      document,
-      cardEl,
-      nextCandidate,
-      this.handleDismissReplacement,
-      this.handleNavigateReplacement,
-      this.policy.showInlineDismissButton,
-    );
-  };
-
   private async commitStageWithReplacements(
     generation: number,
     evaluations: readonly CardEvaluation[],
@@ -897,10 +852,6 @@ export class YouTubeFilterController {
 
     const maxToMount = this.currentSurface === 'watch_sidebar' ? 6 : 8;
     const toMount = resolvedCandidates.slice(0, maxToMount);
-    this.replacementPool = resolvedCandidates.slice(maxToMount);
-    for (const item of toMount) {
-      this.mountedReplacementIds.add(item.videoId);
-    }
 
     // Atomic single-frame reveal: apply native cards, mount locked replacements, remove skeleton.
     const commitInFrame = (): void => {
@@ -932,9 +883,7 @@ export class YouTubeFilterController {
           document,
           this.currentSurface,
           toMount,
-          this.handleDismissReplacement,
           this.handleNavigateReplacement,
-          this.policy.showInlineDismissButton,
         );
         if (mountedCount > 0) {
           void this.store.markReplacementsShown(toMount.map((item) => item.videoId));

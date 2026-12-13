@@ -33,7 +33,6 @@ export const AUTO_BLOCK_CHANNEL_THRESHOLD = 2;
 export const LEARNED_ENGLISH_CHANNEL_THRESHOLD = 2;
 export const TOPIC_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 export const RECENT_SHOWN_TTL_MS = 48 * 60 * 60 * 1000;
-export const DISMISSED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MAX_CHANNEL_LIST_SIZE = 500;
 const MAX_TOPIC_BUCKETS = 40;
@@ -143,8 +142,6 @@ function sanitizeSettings(raw: unknown): FilterPolicy {
   const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
   const enableInlineReplacements =
     typeof obj.enableInlineReplacements === 'boolean' ? obj.enableInlineReplacements : true;
-  const showInlineDismissButton =
-    typeof obj.showInlineDismissButton === 'boolean' ? obj.showInlineDismissButton : true;
   const forceOriginalEnglishAudio =
     typeof obj.forceOriginalEnglishAudio === 'boolean' ? obj.forceOriginalEnglishAudio : true;
   const autoSkipNonEnglishShorts =
@@ -158,7 +155,6 @@ function sanitizeSettings(raw: unknown): FilterPolicy {
     mode: 'strict',
     enabled,
     enableInlineReplacements,
-    showInlineDismissButton,
     forceOriginalEnglishAudio,
     autoSkipNonEnglishShorts,
     allowedChannelIds,
@@ -353,29 +349,12 @@ function sanitizeRecentReplacements(raw: unknown): Map<string, RecentReplacement
       continue;
     }
     const obj = value as Record<string, unknown>;
-    const shownAt =
-      typeof obj.shownAt === 'number' && Number.isFinite(obj.shownAt) && obj.shownAt >= 0
-        ? obj.shownAt
-        : null;
-    const dismissedAt =
-      typeof obj.dismissedAt === 'number' && Number.isFinite(obj.dismissedAt) && obj.dismissedAt >= 0
-        ? obj.dismissedAt
-        : undefined;
-    if (shownAt === null && dismissedAt === undefined) {
+    if (typeof obj.shownAt !== 'number' || !Number.isFinite(obj.shownAt) || obj.shownAt < 0) {
       continue;
     }
-    const entry: RecentReplacementEntry = {
-      shownAt: shownAt ?? dismissedAt ?? 0,
-    };
-    if (dismissedAt !== undefined) {
-      entry.dismissedAt = dismissedAt;
-    }
-    entries.push([videoId, entry]);
+    entries.push([videoId, { shownAt: obj.shownAt }]);
   }
-  entries.sort(
-    (a, b) =>
-      Math.max(b[1].shownAt, b[1].dismissedAt ?? 0) - Math.max(a[1].shownAt, a[1].dismissedAt ?? 0),
-  );
+  entries.sort((a, b) => b[1].shownAt - a[1].shownAt);
   for (const [id, entry] of entries.slice(0, MAX_RECENT_REPLACEMENTS).reverse()) {
     result.set(id, entry);
   }
@@ -680,19 +659,11 @@ export class LocalStore {
     if (!entry) {
       return null;
     }
-    const dismissActive =
-      entry.dismissedAt !== undefined && now - entry.dismissedAt <= DISMISSED_TTL_MS;
-    const shownActive = now - entry.shownAt <= RECENT_SHOWN_TTL_MS;
-    if (!dismissActive && !shownActive) {
+    if (now - entry.shownAt > RECENT_SHOWN_TTL_MS) {
       this.recentReplacements.delete(videoId);
       return null;
     }
     return entry;
-  }
-
-  isReplacementDismissed(videoId: string, now = Date.now()): boolean {
-    const entry = this.getRecentReplacementEntry(videoId, now);
-    return entry?.dismissedAt !== undefined && now - entry.dismissedAt <= DISMISSED_TTL_MS;
   }
 
   async markReplacementsShown(videoIds: readonly string[], now = Date.now()): Promise<void> {
@@ -701,13 +672,8 @@ export class LocalStore {
       if (!VIDEO_ID_PATTERN.test(videoId)) {
         continue;
       }
-      const existing = this.recentReplacements.get(videoId);
-      const next: RecentReplacementEntry = { shownAt: now };
-      if (existing?.dismissedAt !== undefined) {
-        next.dismissedAt = existing.dismissedAt;
-      }
       this.recentReplacements.delete(videoId);
-      this.recentReplacements.set(videoId, next);
+      this.recentReplacements.set(videoId, { shownAt: now });
       updated = true;
     }
     if (!updated) {
@@ -716,22 +682,6 @@ export class LocalStore {
     this.trimMap(this.recentReplacements, MAX_RECENT_REPLACEMENTS);
     this.dirtyRecentReplacements = true;
     await this.scheduleFlush();
-  }
-
-  async markReplacementDismissed(videoId: string, now = Date.now()): Promise<void> {
-    if (!VIDEO_ID_PATTERN.test(videoId)) {
-      return;
-    }
-    const existing = this.recentReplacements.get(videoId);
-    const next: RecentReplacementEntry = {
-      shownAt: existing?.shownAt ?? now,
-      dismissedAt: now,
-    };
-    this.recentReplacements.delete(videoId);
-    this.recentReplacements.set(videoId, next);
-    this.trimMap(this.recentReplacements, MAX_RECENT_REPLACEMENTS);
-    this.dirtyRecentReplacements = true;
-    await this.flush();
   }
 
   exportBackup(nowMs = Date.now()): LocalBackupPayloadV1 {

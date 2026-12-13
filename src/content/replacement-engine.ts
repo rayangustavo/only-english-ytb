@@ -43,7 +43,6 @@ export class ReplacementEngine {
   private readonly cooldownMs: number;
   private readonly now: () => number;
 
-  private readonly dismissedVideoIds = new Set<string>();
   private readonly inFlightSearches = new Map<string, Promise<ReplacementVideoCandidate[]>>();
   private searchesThisRoute = 0;
   private cooldownUntil = 0;
@@ -63,17 +62,6 @@ export class ReplacementEngine {
   resetRoute(): void {
     this.searchesThisRoute = 0;
     this.inFlightSearches.clear();
-  }
-
-  dismissVideo(videoId: string): void {
-    this.dismissedVideoIds.add(videoId);
-    void this.store.markReplacementDismissed(videoId, this.now());
-  }
-
-  isDismissed(videoId: string): boolean {
-    return (
-      this.dismissedVideoIds.has(videoId) || this.store.isReplacementDismissed(videoId, this.now())
-    );
   }
 
   private isRateLimited(): boolean {
@@ -106,9 +94,6 @@ export class ReplacementEngine {
         const unseen: ReplacementVideoCandidate[] = [];
         const seen: Array<{ candidate: ReplacementVideoCandidate; shownAt: number }> = [];
         for (const candidate of candidates) {
-          if (this.isDismissed(candidate.videoId)) {
-            continue;
-          }
           const recent = this.store.getRecentReplacementEntry(candidate.videoId, now);
           if (recent === null) {
             unseen.push(candidate);
@@ -154,7 +139,7 @@ export class ReplacementEngine {
         const candidate = interleaved[cursor]!;
         cursor += 1;
 
-        if (usedVideoIds.has(candidate.videoId) || this.isDismissed(candidate.videoId)) {
+        if (usedVideoIds.has(candidate.videoId)) {
           continue;
         }
         if (matchesChannelSet(context.compiledPolicy.blockedSet, candidate.channelKeys)) {

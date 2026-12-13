@@ -193,7 +193,6 @@ describe('LocalStore', () => {
       mode: 'strict',
       enabled: true,
       enableInlineReplacements: true,
-      showInlineDismissButton: true,
       forceOriginalEnglishAudio: true,
       autoSkipNonEnglishShorts: false,
       allowedChannelIds: [],
@@ -292,19 +291,16 @@ describe('LocalStore', () => {
     expect(store.getMetricsState().days).toEqual([]);
   });
 
-  it('tracks recent/dismissed replacements with TTL, recent topic keys, and exports/imports backups', async () => {
+  it('tracks recent replacements with 48h TTL, recent topic keys, and exports/imports backups', async () => {
     const { backend } = createMemoryBackend();
     const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
     await store.load();
 
     const t0 = 1_000_000;
     await store.markReplacementsShown(['aaaaaaaaaaa'], t0);
-    await store.markReplacementDismissed('bbbbbbbbbbb', t0);
 
     expect(store.getRecentReplacementEntry('aaaaaaaaaaa', t0 + 1000)?.shownAt).toBe(t0);
-    expect(store.isReplacementDismissed('bbbbbbbbbbb', t0 + 1000)).toBe(true);
     expect(store.getRecentReplacementEntry('aaaaaaaaaaa', t0 + 49 * 60 * 60 * 1000)).toBeNull();
-    expect(store.isReplacementDismissed('bbbbbbbbbbb', t0 + 8 * 24 * 60 * 60 * 1000)).toBe(false);
 
     await store.setTopicCandidates(
       'programming',

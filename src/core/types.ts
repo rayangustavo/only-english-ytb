@@ -67,7 +67,6 @@ export interface FilterPolicy {
   mode: 'strict';
   enabled: boolean;
   enableInlineReplacements: boolean;
-  showInlineDismissButton: boolean;
   forceOriginalEnglishAudio: boolean;
   autoSkipNonEnglishShorts: boolean;
   allowedChannelIds: readonly string[];
@@ -76,7 +75,6 @@ export interface FilterPolicy {
 
 export interface RecentReplacementEntry {
   shownAt: number;
-  dismissedAt?: number;
 }
 
 export interface LocalBackupPayloadV1 {

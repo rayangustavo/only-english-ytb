@@ -6,8 +6,6 @@ import {
   clearInlineReplacements,
   createInlineReplacementCard,
   mountLockedInlineReplacements,
-  swapSingleReplacementCard,
-  syncInlineDismissButtons,
 } from '../../src/content/inline-cards';
 import {
   SKELETON_ATTR,
@@ -35,32 +33,27 @@ describe('inline replacement cards and skeletons', () => {
     document.body.replaceChildren();
   });
 
-  it('builds grid and sidebar cards with hover dismiss button and invokes onDismiss with element', () => {
-    const onDismiss = vi.fn();
+  it('builds clean grid and sidebar replacement cards without extra overlay buttons', () => {
     const gridCard = createInlineReplacementCard(
       document,
       makeCandidate('d56mG7DezGs', 'TypeScript Deep Dive'),
-      onDismiss,
       'grid',
     );
     expect(gridCard?.getAttribute(REPLACEMENT_ATTR)).toBe('true');
     expect(gridCard?.querySelector('.oey-inline-card__avatar')).not.toBeNull();
+    expect(gridCard?.querySelector('button')).toBeNull();
 
     const sidebarCard = createInlineReplacementCard(
       document,
       makeCandidate('JQ9DVTD6fGw', 'Sidebar Video'),
-      onDismiss,
       'sidebar',
     );
     expect(sidebarCard?.classList.contains('oey-inline-card--sidebar')).toBe(true);
     expect(sidebarCard?.querySelector('.oey-inline-card__avatar')).toBeNull();
-
-    document.body.appendChild(gridCard!);
-    gridCard?.querySelector<HTMLButtonElement>('.oey-inline-card__dismiss')?.click();
-    expect(onDismiss).toHaveBeenCalledWith('d56mG7DezGs', gridCard);
+    expect(sidebarCard?.querySelector('button')).toBeNull();
   });
 
-  it('mounts locked replacements once without re-shuffling and swaps dismissed card strictly in-place', () => {
+  it('mounts locked replacements once without re-shuffling and clears cleanly', () => {
     const browse = document.createElement('ytd-browse');
     browse.setAttribute('page-subtype', 'home');
     const grid = document.createElement('ytd-rich-grid-renderer');
@@ -78,40 +71,20 @@ describe('inline replacement cards and skeletons', () => {
     browse.appendChild(grid);
     document.body.appendChild(browse);
 
-    const onDismiss = vi.fn();
-    const mountedCount = mountLockedInlineReplacements(
-      document,
-      'home',
-      [
-        makeCandidate('aaaaaaaaaaa', 'Soccer Tactics'),
-        makeCandidate('bbbbbbbbbbb', 'Science Documentary'),
-      ],
-      onDismiss,
-    );
+    const mountedCount = mountLockedInlineReplacements(document, 'home', [
+      makeCandidate('aaaaaaaaaaa', 'Soccer Tactics'),
+      makeCandidate('bbbbbbbbbbb', 'Science Documentary'),
+    ]);
     expect(mountedCount).toBe(2);
 
     // Calling mountLockedInlineReplacements again is a no-op (never teleports/reshuffles).
-    const secondMount = mountLockedInlineReplacements(
-      document,
-      'home',
-      [makeCandidate('ccccccccccc', 'Should Not Overwrite')],
-      onDismiss,
-    );
+    const secondMount = mountLockedInlineReplacements(document, 'home', [
+      makeCandidate('ccccccccccc', 'Should Not Overwrite'),
+    ]);
     expect(secondMount).toBe(0);
 
-    const firstReplacement = contents.children[1] as HTMLElement;
-    expect(firstReplacement.dataset.oeyVideoId).toBe('aaaaaaaaaaa');
-
-    // In-place swap replaces ONLY index 1 without touching n1, n2, or index 3.
-    const swapped = swapSingleReplacementCard(
-      document,
-      firstReplacement,
-      makeCandidate('ddddddddddd', 'Replacement In Place'),
-      onDismiss,
-    );
-    expect(swapped?.dataset.oeyVideoId).toBe('ddddddddddd');
     expect(contents.children[0]).toBe(n1);
-    expect(contents.children[1]).toBe(swapped);
+    expect((contents.children[1] as HTMLElement).dataset.oeyVideoId).toBe('aaaaaaaaaaa');
     expect(contents.children[2]).toBe(n2);
     expect((contents.children[3] as HTMLElement).dataset.oeyVideoId).toBe('bbbbbbbbbbb');
     expect(contents.children[4]).toBe(cont);
@@ -145,12 +118,9 @@ describe('inline replacement cards and skeletons', () => {
     hideSurfaceSkeleton(document);
     expect(document.querySelector(`[${SKELETON_ATTR}="true"]`)).toBeNull();
 
-    const mounted = mountLockedInlineReplacements(
-      document,
-      'watch_sidebar',
-      [makeCandidate('eeeeeeeeeee', 'Related English Video')],
-      vi.fn(),
-    );
+    const mounted = mountLockedInlineReplacements(document, 'watch_sidebar', [
+      makeCandidate('eeeeeeeeeee', 'Related English Video'),
+    ]);
     expect(mounted).toBe(1);
     const card = items.querySelector<HTMLElement>(`[${REPLACEMENT_ATTR}="true"]`);
     expect(card?.classList.contains('oey-inline-card--sidebar')).toBe(true);
@@ -164,7 +134,6 @@ describe('inline replacement cards and skeletons', () => {
     const card = createInlineReplacementCard(
       document,
       makeCandidate('d56mG7DezGs', 'TypeScript Deep Dive'),
-      vi.fn(),
       'grid',
       false,
       onNavigate,
@@ -205,33 +174,5 @@ describe('inline replacement cards and skeletons', () => {
     titleLink.dispatchEvent(noAppEvent);
     expect(noAppEvent.defaultPrevented).toBe(false);
     expect(onNavigate).toHaveBeenCalledTimes(2);
-  });
-
-  it('omits dismiss button when showDismissButton is false and toggles its DOM existence live', () => {
-    const onDismiss = vi.fn();
-    const card = createInlineReplacementCard(
-      document,
-      makeCandidate('d56mG7DezGs', 'TypeScript Deep Dive'),
-      onDismiss,
-      'grid',
-      false,
-      undefined,
-      false,
-    );
-    expect(card).not.toBeNull();
-    expect(card!.querySelector('.oey-inline-card__dismiss')).toBeNull();
-
-    document.body.appendChild(card!);
-
-    syncInlineDismissButtons(document, true, onDismiss);
-    const createdBtn = card!.querySelector<HTMLButtonElement>('.oey-inline-card__dismiss');
-    expect(createdBtn).not.toBeNull();
-    expect(createdBtn!.parentElement?.className).toBe('oey-inline-card__thumb-wrap');
-
-    createdBtn!.click();
-    expect(onDismiss).toHaveBeenCalledWith('d56mG7DezGs', card);
-
-    syncInlineDismissButtons(document, false, onDismiss);
-    expect(card!.querySelector('.oey-inline-card__dismiss')).toBeNull();
   });
 });

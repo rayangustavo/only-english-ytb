@@ -234,50 +234,6 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
   letter-spacing: 0.3px;
 }
 
-[data-oey-replacement="true"] .oey-inline-card__dismiss {
-  position: absolute !important;
-  top: 8px !important;
-  right: 8px !important;
-  z-index: 20 !important;
-  transform: translateZ(0) !important;
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  width: 28px !important;
-  height: 28px !important;
-  min-width: 28px !important;
-  min-height: 28px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  box-sizing: border-box !important;
-  border-radius: 50% !important;
-  border: 1px solid rgba(255, 255, 255, 0.42) !important;
-  background: rgba(15, 15, 15, 0.88) !important;
-  color: #ffffff !important;
-  font-family: Arial, sans-serif !important;
-  font-size: 16px !important;
-  font-weight: 700 !important;
-  line-height: 1 !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.72) !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
-  cursor: pointer !important;
-  opacity: 0.9 !important;
-  transition: opacity 120ms ease, background 120ms ease, transform 120ms ease;
-}
-
-[data-oey-replacement="true"]:hover .oey-inline-card__dismiss,
-[data-oey-replacement="true"]:focus-within .oey-inline-card__dismiss,
-[data-oey-replacement="true"] .oey-inline-card__dismiss:hover {
-  opacity: 1 !important;
-}
-
-[data-oey-replacement="true"] .oey-inline-card__dismiss:hover {
-  background: rgba(15, 15, 15, 0.98) !important;
-}
-
 .oey-inline-card__details {
   display: flex;
   flex-direction: row;
@@ -371,16 +327,6 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
   bottom: 4px !important;
   font-size: 11px;
   padding: 2px 4px;
-}
-
-[data-oey-replacement="true"].oey-inline-card--sidebar .oey-inline-card__dismiss {
-  top: 4px !important;
-  right: 4px !important;
-  width: 24px !important;
-  height: 24px !important;
-  min-width: 24px !important;
-  min-height: 24px !important;
-  font-size: 14px !important;
 }
 
 .oey-inline-card--sidebar .oey-inline-card__details {

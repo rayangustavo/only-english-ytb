@@ -131,12 +131,11 @@ describe('ReplacementEngine', () => {
     expect(first.map((c) => c.videoId)).toEqual(['enVid000001', 'enVid000003']);
     expect(searchFetch).toHaveBeenCalledTimes(1);
 
-    // Dismissing enVid000001 reuses the 12h cached topic pool without calling searchFetch again.
-    engine.dismissVideo('enVid000001');
+    // Re-running with enVid000001 already on the page reuses the 12h cached topic pool without calling searchFetch again.
     const second = await engine.resolveReplacements({
       nativeEnglishCount: 1,
       blockedTopicCounts: new Map([['football', 3]]),
-      existingVideoIds: new Set(),
+      existingVideoIds: new Set(['enVid000001']),
       compiledPolicy: compileFilterPolicy(DEFAULT_FILTER_POLICY),
     });
     expect(second.map((c) => c.videoId)).toEqual(['enVid000002', 'enVid000003']);
@@ -186,60 +185,6 @@ describe('ReplacementEngine', () => {
 
     // enVidC00003 is unseen so it comes first; enVidB00002 was shown earlier than enVidA00001 so it is the fallback.
     expect(selected.map((c) => c.videoId)).toEqual(['enVidC00003', 'enVidB00002']);
-  });
-
-  it('persists dismissed replacement videos across new ReplacementEngine instances via LocalStore', async () => {
-    const now = 1_700_000_000_000;
-    const backend = createMemoryBackend();
-    const store1 = new LocalStore(backend, { flushDelayMs: 0 });
-    await store1.load();
-
-    const searchHtml = makeSearchHtml([
-      { id: 'enVidD00001', title: 'Dismissed Video', channel: 'Chan D', handle: '/@chand' },
-      { id: 'enVidE00002', title: 'Fresh Video', channel: 'Chan E', handle: '/@chane' },
-    ]);
-
-    const searchFetch: WatchFetchImpl = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      text: async () => searchHtml,
-    }));
-    const watchFetch: WatchFetchImpl = vi.fn(async (url) => {
-      const vid = new URL(url).searchParams.get('v') ?? '';
-      return { ok: true, status: 200, text: async () => makeWatchHtml(vid, 'en') };
-    });
-
-    const engine1 = new ReplacementEngine({
-      store: store1,
-      fetcher: new WatchMetadataFetcher({ fetchImpl: watchFetch, minIntervalMs: 0 }),
-      fetchImpl: searchFetch,
-      targetVisibleEnglish: 2,
-      maxReplacementsPerPage: 2,
-      now: () => now,
-    });
-
-    engine1.dismissVideo('enVidD00001');
-    await store1.flush();
-
-    const store2 = new LocalStore(backend, { flushDelayMs: 0 });
-    await store2.load();
-    const engine2 = new ReplacementEngine({
-      store: store2,
-      fetcher: new WatchMetadataFetcher({ fetchImpl: watchFetch, minIntervalMs: 0 }),
-      fetchImpl: searchFetch,
-      targetVisibleEnglish: 2,
-      maxReplacementsPerPage: 2,
-      now: () => now + 60_000,
-    });
-
-    expect(engine2.isDismissed('enVidD00001')).toBe(true);
-    const selected = await engine2.resolveReplacements({
-      nativeEnglishCount: 0,
-      blockedTopicCounts: new Map([['football', 2]]),
-      existingVideoIds: new Set(),
-      compiledPolicy: compileFilterPolicy(DEFAULT_FILTER_POLICY),
-    });
-    expect(selected.map((c) => c.videoId)).toEqual(['enVidE00002']);
   });
 
   it('verifies candidate batches in parallel instead of strictly sequentially', async () => {

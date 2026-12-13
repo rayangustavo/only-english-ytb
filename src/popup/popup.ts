@@ -8,7 +8,6 @@ type ChannelTab = 'blocked' | 'allowed' | 'learned';
 type BooleanSettingKey =
   | 'enabled'
   | 'enableInlineReplacements'
-  | 'showInlineDismissButton'
   | 'forceOriginalEnglishAudio'
   | 'autoSkipNonEnglishShorts';
 
@@ -19,7 +18,6 @@ export interface PopupInitOptions {
 const TOGGLE_ITEMS: ReadonlyArray<{ key: BooleanSettingKey; label: string }> = [
   { key: 'enabled', label: 'Filtro ativo' },
   { key: 'enableInlineReplacements', label: 'Substituições inline em inglês' },
-  { key: 'showInlineDismissButton', label: 'Botão × para dispensar substitutos' },
   { key: 'forceOriginalEnglishAudio', label: 'Forçar áudio original (anti auto-dub)' },
   { key: 'autoSkipNonEnglishShorts', label: 'Pular Shorts não-inglês automaticamente' },
 ];
