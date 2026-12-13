@@ -3,6 +3,10 @@
   "name": "Only English YouTube (Local Filter)",
   "version": "0.1.0",
   "description": "Filters YouTube videos locally using already-loaded audio-language metadata.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Only English YouTube"
+  },
   "permissions": ["storage"],
   "content_scripts": [
     {

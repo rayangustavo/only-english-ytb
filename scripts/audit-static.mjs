@@ -13,6 +13,12 @@ if (manifest.manifest_version !== 3) {
   errors.push(`Expected manifest_version 3, got ${String(manifest.manifest_version)}`);
 }
 
+if (manifest.action?.default_popup !== 'popup.html') {
+  errors.push(
+    `Expected manifest.action.default_popup to be "popup.html", got ${JSON.stringify(manifest.action?.default_popup)}`,
+  );
+}
+
 const allowedPermissions = new Set(['storage']);
 const permissions = Array.isArray(manifest.permissions) ? manifest.permissions : [];
 for (const perm of permissions) {
@@ -58,9 +64,11 @@ const allowedUrlPrefixesByBundle = {
     'https://yt3.ggpht.com',
     'https://yt3.googleusercontent.com',
   ],
+  // LocalStore bundles YouTube avatar prefix allowlist constants for topic cache sanitization.
+  'popup.js': ['https://yt3.ggpht.com/', 'https://yt3.googleusercontent.com/'],
 };
 
-for (const bundleName of ['main-bridge.js', 'controller.js']) {
+for (const bundleName of ['main-bridge.js', 'controller.js', 'popup.js']) {
   const content = await readFile(resolve(distDir, bundleName), 'utf8');
   for (const { name, regex } of alwaysForbiddenPatterns) {
     if (regex.test(content)) {
@@ -80,6 +88,10 @@ for (const bundleName of ['main-bridge.js', 'controller.js']) {
     errors.push('MAIN-world bundle dist/main-bridge.js must not call fetch()');
   }
 
+  if (bundleName === 'popup.js' && /\bfetch\s*\(/.test(content)) {
+    errors.push('Popup bundle dist/popup.js must not call fetch()');
+  }
+
   if (bundleName === 'controller.js') {
     const fetchMatches = content.match(/\bfetch\s*\(/g) ?? [];
     if (fetchMatches.length > 2) {
@@ -88,6 +100,36 @@ for (const bundleName of ['main-bridge.js', 'controller.js']) {
     const omitMatches = content.match(/credentials:\s*"omit"/g) ?? [];
     if (omitMatches.length < fetchMatches.length) {
       errors.push('Every fetch() site in dist/controller.js must use credentials: "omit"');
+    }
+  }
+}
+
+for (const assetName of ['popup.html', 'popup.css']) {
+  let assetContent = '';
+  try {
+    assetContent = await readFile(resolve(distDir, assetName), 'utf8');
+  } catch {
+    errors.push(`Missing required popup asset dist/${assetName}`);
+    continue;
+  }
+
+  const assetUrls = assetContent.match(/https?:\/\/[^\s"'`<>\\)]+/g) ?? [];
+  for (const url of assetUrls) {
+    errors.push(`Disallowed external URL "${url}" found in dist/${assetName}`);
+  }
+
+  if (assetName === 'popup.html') {
+    const scriptTags = assetContent.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? [];
+    for (const tag of scriptTags) {
+      const openEnd = tag.indexOf('>');
+      const closeStart = tag.lastIndexOf('</');
+      const body = tag.slice(openEnd + 1, closeStart).trim();
+      if (body.length > 0) {
+        errors.push('Inline <script> body is forbidden in dist/popup.html');
+      }
+    }
+    if (/<style\b/i.test(assetContent)) {
+      errors.push('Inline <style> tag is forbidden in dist/popup.html');
     }
   }
 }

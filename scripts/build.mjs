@@ -9,10 +9,11 @@ await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });
 
 await build({
-  entryPoints: [
-    resolve(root, 'src/content/main-bridge.ts'),
-    resolve(root, 'src/content/controller.ts'),
-  ],
+  entryPoints: {
+    'main-bridge': resolve(root, 'src/content/main-bridge.ts'),
+    controller: resolve(root, 'src/content/controller.ts'),
+    popup: resolve(root, 'src/popup/popup.ts'),
+  },
   outdir: distDir,
   bundle: true,
   format: 'iife',
@@ -25,5 +26,7 @@ await build({
 
 await copyFile(resolve(root, 'src/manifest.json'), resolve(distDir, 'manifest.json'));
 await copyFile(resolve(root, 'src/content/styles.css'), resolve(distDir, 'styles.css'));
+await copyFile(resolve(root, 'src/popup/popup.html'), resolve(distDir, 'popup.html'));
+await copyFile(resolve(root, 'src/popup/popup.css'), resolve(distDir, 'popup.css'));
 
 console.log('Built extension into dist/');
