@@ -39,6 +39,7 @@ describe('backup', () => {
       mode: 'strict',
       enabled: true,
       enableInlineReplacements: true,
+      showInlineDismissButton: true,
       forceOriginalEnglishAudio: true,
       autoSkipNonEnglishShorts: true,
       allowedChannelIds: ['@veritasium', 'UCWv7vMbMWH4-V0ZXdmDpPBA'],

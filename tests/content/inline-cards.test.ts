@@ -7,6 +7,7 @@ import {
   createInlineReplacementCard,
   mountLockedInlineReplacements,
   swapSingleReplacementCard,
+  syncInlineDismissButtons,
 } from '../../src/content/inline-cards';
 import {
   SKELETON_ATTR,
@@ -204,5 +205,33 @@ describe('inline replacement cards and skeletons', () => {
     titleLink.dispatchEvent(noAppEvent);
     expect(noAppEvent.defaultPrevented).toBe(false);
     expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  it('omits dismiss button when showDismissButton is false and toggles its DOM existence live', () => {
+    const onDismiss = vi.fn();
+    const card = createInlineReplacementCard(
+      document,
+      makeCandidate('d56mG7DezGs', 'TypeScript Deep Dive'),
+      onDismiss,
+      'grid',
+      false,
+      undefined,
+      false,
+    );
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('.oey-inline-card__dismiss')).toBeNull();
+
+    document.body.appendChild(card!);
+
+    syncInlineDismissButtons(document, true, onDismiss);
+    const createdBtn = card!.querySelector<HTMLButtonElement>('.oey-inline-card__dismiss');
+    expect(createdBtn).not.toBeNull();
+    expect(createdBtn!.parentElement?.className).toBe('oey-inline-card__thumb-wrap');
+
+    createdBtn!.click();
+    expect(onDismiss).toHaveBeenCalledWith('d56mG7DezGs', card);
+
+    syncInlineDismissButtons(document, false, onDismiss);
+    expect(card!.querySelector('.oey-inline-card__dismiss')).toBeNull();
   });
 });

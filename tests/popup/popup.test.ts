@@ -113,6 +113,9 @@ describe('popup UI', () => {
     const inlineToggle = document.querySelector(
       'input[data-setting="enableInlineReplacements"]',
     ) as HTMLInputElement;
+    const dismissToggle = document.querySelector(
+      'input[data-setting="showInlineDismissButton"]',
+    ) as HTMLInputElement;
     const audioToggle = document.querySelector(
       'input[data-setting="forceOriginalEnglishAudio"]',
     ) as HTMLInputElement;
@@ -122,6 +125,7 @@ describe('popup UI', () => {
 
     expect(enabledToggle.checked).toBe(true);
     expect(inlineToggle.checked).toBe(true);
+    expect(dismissToggle.checked).toBe(true);
     expect(audioToggle.checked).toBe(true);
     expect(shortsToggle.checked).toBe(false);
 
@@ -132,6 +136,10 @@ describe('popup UI', () => {
 
     inlineToggle.checked = false;
     inlineToggle.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
+    dismissToggle.checked = false;
+    dismissToggle.dispatchEvent(new Event('change'));
     await flushMicrotasks();
 
     audioToggle.checked = false;
@@ -146,6 +154,7 @@ describe('popup UI', () => {
     await reloaded.load();
     expect(reloaded.getSettings().enabled).toBe(false);
     expect(reloaded.getSettings().enableInlineReplacements).toBe(false);
+    expect(reloaded.getSettings().showInlineDismissButton).toBe(false);
     expect(reloaded.getSettings().forceOriginalEnglishAudio).toBe(false);
     expect(reloaded.getSettings().autoSkipNonEnglishShorts).toBe(true);
   });

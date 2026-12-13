@@ -53,6 +53,10 @@ function sanitizeBackupSettings(raw: unknown): FilterPolicy | null {
       typeof obj.enableInlineReplacements === 'boolean'
         ? obj.enableInlineReplacements
         : DEFAULT_FILTER_POLICY.enableInlineReplacements,
+    showInlineDismissButton:
+      typeof obj.showInlineDismissButton === 'boolean'
+        ? obj.showInlineDismissButton
+        : DEFAULT_FILTER_POLICY.showInlineDismissButton,
     forceOriginalEnglishAudio:
       typeof obj.forceOriginalEnglishAudio === 'boolean'
         ? obj.forceOriginalEnglishAudio

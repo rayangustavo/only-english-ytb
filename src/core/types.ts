@@ -67,6 +67,7 @@ export interface FilterPolicy {
   mode: 'strict';
   enabled: boolean;
   enableInlineReplacements: boolean;
+  showInlineDismissButton: boolean;
   forceOriginalEnglishAudio: boolean;
   autoSkipNonEnglishShorts: boolean;
   allowedChannelIds: readonly string[];

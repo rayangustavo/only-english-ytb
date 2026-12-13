@@ -143,6 +143,8 @@ function sanitizeSettings(raw: unknown): FilterPolicy {
   const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
   const enableInlineReplacements =
     typeof obj.enableInlineReplacements === 'boolean' ? obj.enableInlineReplacements : true;
+  const showInlineDismissButton =
+    typeof obj.showInlineDismissButton === 'boolean' ? obj.showInlineDismissButton : true;
   const forceOriginalEnglishAudio =
     typeof obj.forceOriginalEnglishAudio === 'boolean' ? obj.forceOriginalEnglishAudio : true;
   const autoSkipNonEnglishShorts =
@@ -156,6 +158,7 @@ function sanitizeSettings(raw: unknown): FilterPolicy {
     mode: 'strict',
     enabled,
     enableInlineReplacements,
+    showInlineDismissButton,
     forceOriginalEnglishAudio,
     autoSkipNonEnglishShorts,
     allowedChannelIds,

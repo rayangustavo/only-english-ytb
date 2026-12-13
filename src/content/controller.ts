@@ -44,6 +44,7 @@ import {
   clearInlineReplacements,
   mountLockedInlineReplacements,
   swapSingleReplacementCard,
+  syncInlineDismissButtons,
 } from './inline-cards';
 import {
   type FeedPrefetchItem,
@@ -237,6 +238,7 @@ export class YouTubeFilterController {
     }
 
     const prevEnableInline = this.policy.enableInlineReplacements;
+    const prevShowDismiss = this.policy.showInlineDismissButton;
     const prevForceAudio = this.policy.forceOriginalEnglishAudio;
     const diff = this.store.applyExternalChanges(changes);
 
@@ -250,6 +252,12 @@ export class YouTubeFilterController {
         clearInlineReplacements(document);
       } else if (!prevEnableInline && supportsInlineReplacements(this.currentSurface)) {
         this.resetSurfaceStage(this.currentSurface);
+      } else if (prevShowDismiss !== this.policy.showInlineDismissButton) {
+        syncInlineDismissButtons(
+          document,
+          this.policy.showInlineDismissButton,
+          this.handleDismissReplacement,
+        );
       }
       if (
         !prevForceAudio &&
@@ -819,6 +827,7 @@ export class YouTubeFilterController {
       nextCandidate,
       this.handleDismissReplacement,
       this.handleNavigateReplacement,
+      this.policy.showInlineDismissButton,
     );
   };
 
@@ -925,6 +934,7 @@ export class YouTubeFilterController {
           toMount,
           this.handleDismissReplacement,
           this.handleNavigateReplacement,
+          this.policy.showInlineDismissButton,
         );
         if (mountedCount > 0) {
           void this.store.markReplacementsShown(toMount.map((item) => item.videoId));

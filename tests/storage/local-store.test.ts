@@ -193,6 +193,7 @@ describe('LocalStore', () => {
       mode: 'strict',
       enabled: true,
       enableInlineReplacements: true,
+      showInlineDismissButton: true,
       forceOriginalEnglishAudio: true,
       autoSkipNonEnglishShorts: false,
       allowedChannelIds: [],

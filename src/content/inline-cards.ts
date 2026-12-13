@@ -32,6 +32,49 @@ function isCssGridContainer(container: HTMLElement): boolean {
   }
 }
 
+function createDismissButton(
+  doc: Document,
+  videoId: string,
+  card: HTMLElement,
+  onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+): HTMLButtonElement {
+  const dismissBtn = doc.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'oey-inline-card__dismiss';
+  dismissBtn.textContent = '×';
+  dismissBtn.title = 'Dismiss suggestion';
+  dismissBtn.setAttribute('aria-label', 'Dismiss suggestion');
+  dismissBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onDismiss(videoId, card);
+  });
+  return dismissBtn;
+}
+
+export function syncInlineDismissButtons(
+  doc: Document,
+  showDismissButton: boolean,
+  onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+): void {
+  const cards = doc.querySelectorAll<HTMLElement>(`[${REPLACEMENT_ATTR}="true"]`);
+  for (const card of cards) {
+    const existing = card.querySelector('.oey-inline-card__dismiss');
+    if (!showDismissButton) {
+      existing?.remove();
+      continue;
+    }
+    if (existing) {
+      continue;
+    }
+    const videoId = card.dataset.oeyVideoId;
+    const thumbWrap = card.querySelector<HTMLElement>('.oey-inline-card__thumb-wrap');
+    if (videoId && VIDEO_ID_REGEX.test(videoId) && thumbWrap) {
+      thumbWrap.appendChild(createDismissButton(doc, videoId, card, onDismiss));
+    }
+  }
+}
+
 export function createInlineReplacementCard(
   doc: Document,
   candidate: ReplacementVideoCandidate,
@@ -39,6 +82,7 @@ export function createInlineReplacementCard(
   variant: InlineCardVariant = 'grid',
   isCssGridCell = false,
   onNavigate?: (videoId: string) => void,
+  showDismissButton = true,
 ): HTMLElement | null {
   if (!VIDEO_ID_REGEX.test(candidate.videoId)) {
     return null;
@@ -103,20 +147,10 @@ export function createInlineReplacementCard(
     thumbLink.appendChild(duration);
   }
 
-  const dismissBtn = doc.createElement('button');
-  dismissBtn.type = 'button';
-  dismissBtn.className = 'oey-inline-card__dismiss';
-  dismissBtn.textContent = '×';
-  dismissBtn.title = 'Dismiss suggestion';
-  dismissBtn.setAttribute('aria-label', 'Dismiss suggestion');
-  dismissBtn.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    onDismiss(candidate.videoId, card);
-  });
-
   thumbWrap.appendChild(thumbLink);
-  thumbWrap.appendChild(dismissBtn);
+  if (showDismissButton) {
+    thumbWrap.appendChild(createDismissButton(doc, candidate.videoId, card, onDismiss));
+  }
 
   const details = doc.createElement('div');
   details.className = 'oey-inline-card__details';
@@ -189,6 +223,7 @@ export function mountLockedInlineReplacements(
   candidates: readonly ReplacementVideoCandidate[],
   onDismiss: (videoId: string, cardEl: HTMLElement) => void,
   onNavigate?: (videoId: string) => void,
+  showDismissButton = true,
 ): number {
   if (candidates.length === 0) {
     return 0;
@@ -245,6 +280,7 @@ export function mountLockedInlineReplacements(
       variant,
       gridCell,
       onNavigate,
+      showDismissButton,
     );
     if (!cardEl) {
       continue;
@@ -277,6 +313,7 @@ export function swapSingleReplacementCard(
   nextCandidate: ReplacementVideoCandidate | null,
   onDismiss: (videoId: string, cardEl: HTMLElement) => void,
   onNavigate?: (videoId: string) => void,
+  showDismissButton = true,
 ): HTMLElement | null {
   if (!nextCandidate) {
     oldCardEl.remove();
@@ -293,6 +330,7 @@ export function swapSingleReplacementCard(
     variant,
     gridCell,
     onNavigate,
+    showDismissButton,
   );
   if (!replacement) {
     oldCardEl.remove();
