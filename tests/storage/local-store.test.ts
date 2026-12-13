@@ -194,6 +194,7 @@ describe('LocalStore', () => {
       enabled: true,
       enableInlineReplacements: true,
       forceOriginalEnglishAudio: true,
+      autoSkipNonEnglishShorts: false,
       allowedChannelIds: [],
       blockedChannelIds: [],
     });
@@ -288,5 +289,65 @@ describe('LocalStore', () => {
     expect(store.getSettings().forceOriginalEnglishAudio).toBe(false);
     expect(store.getSettings().allowedChannelIds).toEqual(['@3blue1brown']);
     expect(store.getMetricsState().days).toEqual([]);
+  });
+
+  it('tracks recent/dismissed replacements with TTL, recent topic keys, and exports/imports backups', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
+    await store.load();
+
+    const t0 = 1_000_000;
+    await store.markReplacementsShown(['aaaaaaaaaaa'], t0);
+    await store.markReplacementDismissed('bbbbbbbbbbb', t0);
+
+    expect(store.getRecentReplacementEntry('aaaaaaaaaaa', t0 + 1000)?.shownAt).toBe(t0);
+    expect(store.isReplacementDismissed('bbbbbbbbbbb', t0 + 1000)).toBe(true);
+    expect(store.getRecentReplacementEntry('aaaaaaaaaaa', t0 + 49 * 60 * 60 * 1000)).toBeNull();
+    expect(store.isReplacementDismissed('bbbbbbbbbbb', t0 + 8 * 24 * 60 * 60 * 1000)).toBe(false);
+
+    await store.setTopicCandidates(
+      'programming',
+      [
+        {
+          videoId: 'd56mG7DezGs',
+          title: 'TypeScript',
+          channelName: 'Mosh',
+          channelUrl: '/@mosh',
+          channelKeys: ['@mosh'],
+          avatarUrl: null,
+          durationText: '5:00',
+          viewsText: null,
+          publishedText: null,
+        },
+      ],
+      t0,
+    );
+    expect(store.getRecentTopicKeys(2, t0 + 1000)).toEqual(['programming']);
+
+    await store.saveSettings({
+      ...store.getSettings(),
+      autoSkipNonEnglishShorts: true,
+      allowedChannelIds: ['@veritasium'],
+      blockedChannelIds: ['@canalbr'],
+    });
+    await store.recordConfirmedEnglishForChannels(['@fireship'], 'ccccccccccc');
+    await store.recordConfirmedEnglishForChannels(['@fireship'], 'ddddddddddd');
+    await store.recordHomeVideoMetric('aaaaaaaaaaa', 'english', new Date(2026, 6, 15, 12).getTime());
+
+    const backup = store.exportBackup(t0);
+    const { backend: freshBackend } = createMemoryBackend();
+    const restored = new LocalStore(freshBackend, { maxCacheEntries: 10, flushDelayMs: 0 });
+    await restored.load();
+    await restored.importBackup({
+      settings: backup.settings,
+      englishChannelHits: backup.englishChannelHits,
+      metrics: backup.metrics,
+    });
+
+    expect(restored.getSettings().autoSkipNonEnglishShorts).toBe(true);
+    expect(restored.getSettings().allowedChannelIds).toEqual(['@veritasium']);
+    expect(restored.getSettings().blockedChannelIds).toEqual(['@canalbr']);
+    expect(restored.getLearnedEnglishChannels()).toEqual(['@fireship']);
+    expect(restored.getMetricsState().days).toHaveLength(1);
   });
 });

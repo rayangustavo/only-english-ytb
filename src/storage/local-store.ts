@@ -1,3 +1,4 @@
+import { BACKUP_FORMAT, BACKUP_VERSION } from '../core/backup';
 import { DEFAULT_FILTER_POLICY } from '../core/filter';
 import { normalizeChannelKey } from '../core/language';
 import {
@@ -11,8 +12,11 @@ import type {
   HomeMetricOutcome,
   ImmersionMetricsState,
   LanguageClass,
+  LocalBackupPayloadV1,
+  RecentReplacementEntry,
   ReplacementVideoCandidate,
   SignalSource,
+  ValidatedBackupData,
 } from '../core/types';
 
 export const SETTINGS_STORAGE_KEY = 'oey_settings_v1';
@@ -21,16 +25,20 @@ export const CHANNEL_STRIKES_STORAGE_KEY = 'oey_channel_strikes_v1';
 export const ENGLISH_HITS_STORAGE_KEY = 'oey_en_channel_hits_v1';
 export const TOPIC_CACHE_STORAGE_KEY = 'oey_topic_cache_v1';
 export const METRICS_STORAGE_KEY = 'oey_daily_metrics_v1';
+export const RECENT_REPLACEMENTS_STORAGE_KEY = 'oey_recent_replacements_v1';
 
 export const DEFAULT_MAX_CACHE_ENTRIES = 2000;
 export const DEFAULT_FLUSH_DELAY_MS = 500;
 export const AUTO_BLOCK_CHANNEL_THRESHOLD = 2;
 export const LEARNED_ENGLISH_CHANNEL_THRESHOLD = 2;
 export const TOPIC_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+export const RECENT_SHOWN_TTL_MS = 48 * 60 * 60 * 1000;
+export const DISMISSED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MAX_CHANNEL_LIST_SIZE = 500;
 const MAX_TOPIC_BUCKETS = 40;
 const MAX_CANDIDATES_PER_TOPIC = 15;
+const MAX_RECENT_REPLACEMENTS = 120;
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const ALLOWED_AVATAR_PREFIXES = [
   'https://yt3.ggpht.com/',
@@ -137,6 +145,8 @@ function sanitizeSettings(raw: unknown): FilterPolicy {
     typeof obj.enableInlineReplacements === 'boolean' ? obj.enableInlineReplacements : true;
   const forceOriginalEnglishAudio =
     typeof obj.forceOriginalEnglishAudio === 'boolean' ? obj.forceOriginalEnglishAudio : true;
+  const autoSkipNonEnglishShorts =
+    typeof obj.autoSkipNonEnglishShorts === 'boolean' ? obj.autoSkipNonEnglishShorts : false;
   const allowedChannelIds = sanitizeChannelList(obj.allowedChannelIds);
   const allowedSet = new Set(allowedChannelIds);
   const blockedChannelIds = sanitizeChannelList(obj.blockedChannelIds).filter(
@@ -147,6 +157,7 @@ function sanitizeSettings(raw: unknown): FilterPolicy {
     enabled,
     enableInlineReplacements,
     forceOriginalEnglishAudio,
+    autoSkipNonEnglishShorts,
     allowedChannelIds,
     blockedChannelIds,
   };
@@ -328,6 +339,46 @@ function sanitizeTopicCache(raw: unknown): Map<string, CachedTopicEntry> {
   return result;
 }
 
+function sanitizeRecentReplacements(raw: unknown): Map<string, RecentReplacementEntry> {
+  const result = new Map<string, RecentReplacementEntry>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return result;
+  }
+  const entries: Array<[string, RecentReplacementEntry]> = [];
+  for (const [videoId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VIDEO_ID_PATTERN.test(videoId) || !value || typeof value !== 'object' || Array.isArray(value)) {
+      continue;
+    }
+    const obj = value as Record<string, unknown>;
+    const shownAt =
+      typeof obj.shownAt === 'number' && Number.isFinite(obj.shownAt) && obj.shownAt >= 0
+        ? obj.shownAt
+        : null;
+    const dismissedAt =
+      typeof obj.dismissedAt === 'number' && Number.isFinite(obj.dismissedAt) && obj.dismissedAt >= 0
+        ? obj.dismissedAt
+        : undefined;
+    if (shownAt === null && dismissedAt === undefined) {
+      continue;
+    }
+    const entry: RecentReplacementEntry = {
+      shownAt: shownAt ?? dismissedAt ?? 0,
+    };
+    if (dismissedAt !== undefined) {
+      entry.dismissedAt = dismissedAt;
+    }
+    entries.push([videoId, entry]);
+  }
+  entries.sort(
+    (a, b) =>
+      Math.max(b[1].shownAt, b[1].dismissedAt ?? 0) - Math.max(a[1].shownAt, a[1].dismissedAt ?? 0),
+  );
+  for (const [id, entry] of entries.slice(0, MAX_RECENT_REPLACEMENTS).reverse()) {
+    result.set(id, entry);
+  }
+  return result;
+}
+
 export class LocalStore {
   private readonly backend: StorageBackend;
   private readonly maxCacheEntries: number;
@@ -341,12 +392,14 @@ export class LocalStore {
   private channelStrikes = new Map<string, string[]>();
   private englishChannelHits = new Map<string, string[]>();
   private topicCache = new Map<string, CachedTopicEntry>();
+  private recentReplacements = new Map<string, RecentReplacementEntry>();
   private metrics: ImmersionMetricsState = createEmptyMetricsState();
   private dirtySettings = false;
   private dirtyCache = false;
   private dirtyStrikes = false;
   private dirtyEnglishHits = false;
   private dirtyTopics = false;
+  private dirtyRecentReplacements = false;
   private dirtyMetrics = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -374,6 +427,7 @@ export class LocalStore {
       CHANNEL_STRIKES_STORAGE_KEY,
       ENGLISH_HITS_STORAGE_KEY,
       TOPIC_CACHE_STORAGE_KEY,
+      RECENT_REPLACEMENTS_STORAGE_KEY,
       METRICS_STORAGE_KEY,
     ]);
     this.settings = sanitizeSettings(stored[SETTINGS_STORAGE_KEY]);
@@ -381,12 +435,14 @@ export class LocalStore {
     this.channelStrikes = sanitizeChannelVideoMap(stored[CHANNEL_STRIKES_STORAGE_KEY]);
     this.englishChannelHits = sanitizeChannelVideoMap(stored[ENGLISH_HITS_STORAGE_KEY]);
     this.topicCache = sanitizeTopicCache(stored[TOPIC_CACHE_STORAGE_KEY]);
+    this.recentReplacements = sanitizeRecentReplacements(stored[RECENT_REPLACEMENTS_STORAGE_KEY]);
     this.metrics = sanitizeMetricsState(stored[METRICS_STORAGE_KEY]);
     this.dirtySettings = false;
     this.dirtyCache = false;
     this.dirtyStrikes = false;
     this.dirtyEnglishHits = false;
     this.dirtyTopics = false;
+    this.dirtyRecentReplacements = false;
     this.dirtyMetrics = false;
     return {
       settings: this.settings,
@@ -432,6 +488,12 @@ export class LocalStore {
       this.topicCache = sanitizeTopicCache(changes[TOPIC_CACHE_STORAGE_KEY]?.newValue);
       this.dirtyTopics = false;
       topicsChanged = true;
+    }
+    if (RECENT_REPLACEMENTS_STORAGE_KEY in changes) {
+      this.recentReplacements = sanitizeRecentReplacements(
+        changes[RECENT_REPLACEMENTS_STORAGE_KEY]?.newValue,
+      );
+      this.dirtyRecentReplacements = false;
     }
     if (METRICS_STORAGE_KEY in changes) {
       this.metrics = sanitizeMetricsState(changes[METRICS_STORAGE_KEY]?.newValue);
@@ -587,7 +649,116 @@ export class LocalStore {
 
   async clearTopicCache(): Promise<void> {
     this.topicCache.clear();
+    this.recentReplacements.clear();
     this.dirtyTopics = true;
+    this.dirtyRecentReplacements = true;
+    await this.flush();
+  }
+
+  getRecentTopicKeys(limit = 2, now = Date.now()): string[] {
+    if (this.topicCache.size === 0 || limit <= 0) {
+      return [];
+    }
+    const keys: string[] = [];
+    const entries = Array.from(this.topicCache.entries()).reverse();
+    for (const [key, entry] of entries) {
+      if (now - entry.updatedAt <= TOPIC_CACHE_TTL_MS && entry.candidates.length > 0) {
+        keys.push(key);
+        if (keys.length >= limit) {
+          break;
+        }
+      }
+    }
+    return keys;
+  }
+
+  getRecentReplacementEntry(videoId: string, now = Date.now()): RecentReplacementEntry | null {
+    const entry = this.recentReplacements.get(videoId);
+    if (!entry) {
+      return null;
+    }
+    const dismissActive =
+      entry.dismissedAt !== undefined && now - entry.dismissedAt <= DISMISSED_TTL_MS;
+    const shownActive = now - entry.shownAt <= RECENT_SHOWN_TTL_MS;
+    if (!dismissActive && !shownActive) {
+      this.recentReplacements.delete(videoId);
+      return null;
+    }
+    return entry;
+  }
+
+  isReplacementDismissed(videoId: string, now = Date.now()): boolean {
+    const entry = this.getRecentReplacementEntry(videoId, now);
+    return entry?.dismissedAt !== undefined && now - entry.dismissedAt <= DISMISSED_TTL_MS;
+  }
+
+  async markReplacementsShown(videoIds: readonly string[], now = Date.now()): Promise<void> {
+    let updated = false;
+    for (const videoId of videoIds) {
+      if (!VIDEO_ID_PATTERN.test(videoId)) {
+        continue;
+      }
+      const existing = this.recentReplacements.get(videoId);
+      const next: RecentReplacementEntry = { shownAt: now };
+      if (existing?.dismissedAt !== undefined) {
+        next.dismissedAt = existing.dismissedAt;
+      }
+      this.recentReplacements.delete(videoId);
+      this.recentReplacements.set(videoId, next);
+      updated = true;
+    }
+    if (!updated) {
+      return;
+    }
+    this.trimMap(this.recentReplacements, MAX_RECENT_REPLACEMENTS);
+    this.dirtyRecentReplacements = true;
+    await this.scheduleFlush();
+  }
+
+  async markReplacementDismissed(videoId: string, now = Date.now()): Promise<void> {
+    if (!VIDEO_ID_PATTERN.test(videoId)) {
+      return;
+    }
+    const existing = this.recentReplacements.get(videoId);
+    const next: RecentReplacementEntry = {
+      shownAt: existing?.shownAt ?? now,
+      dismissedAt: now,
+    };
+    this.recentReplacements.delete(videoId);
+    this.recentReplacements.set(videoId, next);
+    this.trimMap(this.recentReplacements, MAX_RECENT_REPLACEMENTS);
+    this.dirtyRecentReplacements = true;
+    await this.flush();
+  }
+
+  exportBackup(nowMs = Date.now()): LocalBackupPayloadV1 {
+    return {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: new Date(nowMs).toISOString(),
+      settings: sanitizeSettings(this.settings),
+      englishChannelHits: Object.fromEntries(
+        Array.from(this.englishChannelHits.entries()).map(([k, ids]) => [k, [...ids]]),
+      ),
+      metrics: sanitizeMetricsState(this.metrics),
+    };
+  }
+
+  async importBackup(data: ValidatedBackupData): Promise<void> {
+    this.settings = sanitizeSettings(data.settings);
+    this.englishChannelHits = sanitizeChannelVideoMap(data.englishChannelHits);
+    this.metrics = sanitizeMetricsState(data.metrics);
+
+    const allowedSet = new Set(this.settings.allowedChannelIds);
+    for (const key of allowedSet) {
+      if (this.channelStrikes.delete(key)) {
+        this.dirtyStrikes = true;
+      }
+    }
+
+    this.dirtySettings = true;
+    this.dirtyEnglishHits = true;
+    this.dirtyMetrics = true;
     await this.flush();
   }
 
@@ -850,6 +1021,7 @@ export class LocalStore {
       !this.dirtyStrikes &&
       !this.dirtyEnglishHits &&
       !this.dirtyTopics &&
+      !this.dirtyRecentReplacements &&
       !this.dirtyMetrics
     ) {
       return;
@@ -875,6 +1047,12 @@ export class LocalStore {
     if (this.dirtyTopics) {
       updates[TOPIC_CACHE_STORAGE_KEY] = Object.fromEntries(this.topicCache.entries());
       this.dirtyTopics = false;
+    }
+    if (this.dirtyRecentReplacements) {
+      updates[RECENT_REPLACEMENTS_STORAGE_KEY] = Object.fromEntries(
+        this.recentReplacements.entries(),
+      );
+      this.dirtyRecentReplacements = false;
     }
     if (this.dirtyMetrics) {
       updates[METRICS_STORAGE_KEY] = this.metrics;

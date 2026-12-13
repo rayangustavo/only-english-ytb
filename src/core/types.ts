@@ -68,8 +68,29 @@ export interface FilterPolicy {
   enabled: boolean;
   enableInlineReplacements: boolean;
   forceOriginalEnglishAudio: boolean;
+  autoSkipNonEnglishShorts: boolean;
   allowedChannelIds: readonly string[];
   blockedChannelIds: readonly string[];
+}
+
+export interface RecentReplacementEntry {
+  shownAt: number;
+  dismissedAt?: number;
+}
+
+export interface LocalBackupPayloadV1 {
+  format: 'only-english-ytb-backup';
+  version: 1;
+  exportedAt: string;
+  settings: FilterPolicy;
+  englishChannelHits: Record<string, string[]>;
+  metrics: ImmersionMetricsState;
+}
+
+export interface ValidatedBackupData {
+  settings: FilterPolicy;
+  englishChannelHits: Record<string, string[]>;
+  metrics: ImmersionMetricsState;
 }
 
 export type HomeMetricOutcome = 'english' | 'non_english';

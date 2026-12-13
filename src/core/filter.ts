@@ -6,6 +6,7 @@ export const DEFAULT_FILTER_POLICY: FilterPolicy = {
   enabled: true,
   enableInlineReplacements: true,
   forceOriginalEnglishAudio: true,
+  autoSkipNonEnglishShorts: false,
   allowedChannelIds: [],
   blockedChannelIds: [],
 };
