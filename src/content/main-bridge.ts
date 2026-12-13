@@ -1,18 +1,26 @@
+import { selectOriginalEnglishAudioTrack } from '../core/audio-track-selector';
 import { hasAudioMetadataSignal, toPlayerMetadataDTOFromRaw } from '../core/html-player-parser';
 import { normalizeChannelKey } from '../core/language';
 import type { PlayerMetadataDTO } from '../core/types';
 import {
   type FeedPrefetchItem,
   MSG_FEED_VIDEO_IDS,
+  MSG_FORCE_ORIGINAL_AUDIO,
+  MSG_NAVIGATE_VIDEO,
   MSG_PLAYER_METADATA,
   MSG_REQUEST_METADATA,
   VIDEO_ID_REGEX,
   YOUTUBE_ORIGIN,
   parseVideoIdFromUrl,
+  validateForceOriginalAudioMessage,
+  validateNavigateVideoMessage,
 } from './protocol';
 
 interface YouTubePlayerElement extends HTMLElement {
   getPlayerResponse?: () => unknown;
+  getAvailableAudioTracks?: () => unknown[];
+  getAudioTrack?: () => unknown;
+  setAudioTrack?: (track: unknown) => void;
 }
 
 interface WatchFlexyElement extends HTMLElement {
@@ -29,10 +37,14 @@ interface MainWindow extends Window {
 }
 
 const RETRY_DELAYS_MS = [0, 100, 250, 500, 1000, 1800, 3000, 4000];
+const AUDIO_FORCE_RETRY_DELAYS_MS = [250, 750, 1500];
+const NAVIGATE_FALLBACK_DELAY_MS = 400;
 const MAX_FEED_PREFETCH_IDS = 30;
 const MAX_WALK_NODES = 15_000;
 
 let activeTimers: number[] = [];
+let audioRetryTimers: number[] = [];
+let enforcedAudioForVideoId: string | null = null;
 let lastFeedSignature = '';
 const scannedDataObjects = new WeakSet<object>();
 
@@ -41,6 +53,18 @@ function clearPendingTimers(): void {
     window.clearTimeout(id);
   }
   activeTimers = [];
+}
+
+function clearAudioRetryTimers(): void {
+  for (const id of audioRetryTimers) {
+    window.clearTimeout(id);
+  }
+  audioRetryTimers = [];
+}
+
+function resetAudioEnforcementState(): void {
+  clearAudioRetryTimers();
+  enforcedAudioForVideoId = null;
 }
 
 function getCurrentUrlVideoId(): string | null {
@@ -296,8 +320,125 @@ function emitMatchingPlayerMetadata(allowBareFallback: boolean): boolean {
   return false;
 }
 
+export function tryForceOriginalEnglishAudio(
+  doc: Document,
+  preferredTrackId: string | null,
+  isShorts: boolean,
+  expectedVideoId: string | null = null,
+): 'switched' | 'already_english' | 'not_ready' {
+  const playerIds = isShorts ? ['shorts-player', 'movie_player'] : ['movie_player', 'shorts-player'];
+
+  for (const id of playerIds) {
+    const el = doc.getElementById(id) as YouTubePlayerElement | null;
+    if (
+      !el ||
+      typeof el.getAvailableAudioTracks !== 'function' ||
+      typeof el.setAudioTrack !== 'function'
+    ) {
+      continue;
+    }
+
+    try {
+      if (expectedVideoId && typeof el.getPlayerResponse === 'function') {
+        const resp = el.getPlayerResponse() as { videoDetails?: { videoId?: unknown } } | null;
+        const loadedId = resp?.videoDetails?.videoId;
+        if (typeof loadedId === 'string' && loadedId.length > 0 && loadedId !== expectedVideoId) {
+          continue;
+        }
+      }
+      const available = el.getAvailableAudioTracks();
+      if (!Array.isArray(available) || available.length === 0) {
+        continue;
+      }
+      if (available.length === 1) {
+        return 'already_english';
+      }
+      const current = typeof el.getAudioTrack === 'function' ? el.getAudioTrack() : null;
+      const target = selectOriginalEnglishAudioTrack(current, available, preferredTrackId);
+      if (target !== null) {
+        el.setAudioTrack(target);
+        return 'switched';
+      }
+      return 'already_english';
+    } catch {
+      continue;
+    }
+  }
+
+  return 'not_ready';
+}
+
+export function navigateToVideoSpa(doc: Document, videoId: string): boolean {
+  if (!VIDEO_ID_REGEX.test(videoId)) {
+    return false;
+  }
+  const app = doc.querySelector('ytd-app');
+  if (!app) {
+    return false;
+  }
+  app.dispatchEvent(
+    new CustomEvent('yt-navigate', {
+      bubbles: true,
+      composed: true,
+      detail: {
+        endpoint: {
+          commandMetadata: {
+            webCommandMetadata: {
+              url: `/watch?v=${videoId}`,
+              webPageType: 'WEB_PAGE_TYPE_WATCH',
+              rootVe: 3832,
+            },
+          },
+          watchEndpoint: { videoId },
+        },
+      },
+    }),
+  );
+  return true;
+}
+
+function scheduleForceOriginalEnglishAudio(
+  videoId: string,
+  preferredTrackId: string | null,
+): void {
+  if (enforcedAudioForVideoId === videoId) {
+    return;
+  }
+  clearAudioRetryTimers();
+
+  const attempt = (): boolean => {
+    if (getCurrentUrlVideoId() !== videoId || enforcedAudioForVideoId === videoId) {
+      clearAudioRetryTimers();
+      return true;
+    }
+    const isShorts = window.location.pathname.startsWith('/shorts/');
+    const outcome = tryForceOriginalEnglishAudio(document, preferredTrackId, isShorts, videoId);
+    if (outcome === 'switched' || outcome === 'already_english') {
+      enforcedAudioForVideoId = videoId;
+      clearAudioRetryTimers();
+      return true;
+    }
+    return false;
+  };
+
+  if (attempt()) {
+    return;
+  }
+
+  for (const delay of AUDIO_FORCE_RETRY_DELAYS_MS) {
+    const timerId = window.setTimeout(() => {
+      attempt();
+    }, delay);
+    audioRetryTimers.push(timerId);
+  }
+}
+
 function scheduleMetadataRead(forceFeedRescan = false): void {
   clearPendingTimers();
+  const currentVideoId = getCurrentUrlVideoId();
+  if (enforcedAudioForVideoId !== null && enforcedAudioForVideoId !== currentVideoId) {
+    resetAudioEnforcementState();
+  }
   emitFeedVideoIds(forceFeedRescan);
 
   if (emitMatchingPlayerMetadata(false)) {
@@ -321,7 +462,10 @@ function scheduleMetadataRead(forceFeedRescan = false): void {
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-  document.addEventListener('yt-navigate-finish', () => scheduleMetadataRead(true));
+  document.addEventListener('yt-navigate-finish', () => {
+    resetAudioEnforcementState();
+    scheduleMetadataRead(true);
+  });
   document.addEventListener('yt-page-data-updated', () => scheduleMetadataRead(false));
   document.addEventListener('yt-player-updated', () => scheduleMetadataRead(false));
   document.addEventListener('DOMContentLoaded', () => scheduleMetadataRead(false));
@@ -339,13 +483,37 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
     if (event.source !== window || event.origin !== YOUTUBE_ORIGIN) {
       return;
     }
-    if (
-      event.data &&
-      typeof event.data === 'object' &&
-      (event.data as Record<string, unknown>).type === MSG_REQUEST_METADATA
-    ) {
+    if (!event.data || typeof event.data !== 'object' || Array.isArray(event.data)) {
+      return;
+    }
+    const msgType = (event.data as Record<string, unknown>).type;
+    if (msgType === MSG_REQUEST_METADATA) {
       lastFeedSignature = '';
       scheduleMetadataRead(true);
+      return;
+    }
+    if (msgType === MSG_FORCE_ORIGINAL_AUDIO) {
+      const msg = validateForceOriginalAudioMessage(event, getCurrentUrlVideoId());
+      if (msg) {
+        scheduleForceOriginalEnglishAudio(msg.videoId, msg.preferredTrackId);
+      }
+      return;
+    }
+    if (msgType === MSG_NAVIGATE_VIDEO) {
+      const videoId = validateNavigateVideoMessage(event);
+      if (videoId) {
+        const beforeHref = window.location.href;
+        const dispatched = navigateToVideoSpa(document, videoId);
+        if (!dispatched) {
+          window.location.assign(`/watch?v=${videoId}`);
+        } else {
+          window.setTimeout(() => {
+            if (window.location.href === beforeHref && getCurrentUrlVideoId() !== videoId) {
+              window.location.assign(`/watch?v=${videoId}`);
+            }
+          }, NAVIGATE_FALLBACK_DELAY_MS);
+        }
+      }
     }
   });
 

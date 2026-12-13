@@ -38,10 +38,30 @@ export function createInlineReplacementCard(
   onDismiss: (videoId: string, cardEl: HTMLElement) => void,
   variant: InlineCardVariant = 'grid',
   isCssGridCell = false,
+  onNavigate?: (videoId: string) => void,
 ): HTMLElement | null {
   if (!VIDEO_ID_REGEX.test(candidate.videoId)) {
     return null;
   }
+
+  const handleWatchLinkClick = (event: MouseEvent): void => {
+    if (
+      !onNavigate ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    if (doc.querySelector('ytd-app') === null) {
+      return;
+    }
+    event.preventDefault();
+    onNavigate(candidate.videoId);
+  };
 
   const card = doc.createElement('div');
   card.className =
@@ -66,6 +86,7 @@ export function createInlineReplacementCard(
   thumbLink.className = 'oey-inline-card__thumb-link';
   thumbLink.href = watchHref;
   thumbLink.setAttribute('aria-label', candidate.title);
+  thumbLink.addEventListener('click', handleWatchLinkClick);
 
   const img = doc.createElement('img');
   img.className = 'oey-inline-card__thumb';
@@ -133,6 +154,7 @@ export function createInlineReplacementCard(
   titleLink.href = watchHref;
   titleLink.textContent = candidate.title;
   titleLink.title = candidate.title;
+  titleLink.addEventListener('click', handleWatchLinkClick);
 
   const channelEl = doc.createElement(candidate.channelUrl ? 'a' : 'div');
   channelEl.className = 'oey-inline-card__channel';
@@ -166,6 +188,7 @@ export function mountLockedInlineReplacements(
   surface: SurfaceKind,
   candidates: readonly ReplacementVideoCandidate[],
   onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+  onNavigate?: (videoId: string) => void,
 ): number {
   if (candidates.length === 0) {
     return 0;
@@ -215,7 +238,14 @@ export function mountLockedInlineReplacements(
   let mounted = 0;
   let nativeCursor = 0;
   for (const candidate of candidates) {
-    const cardEl = createInlineReplacementCard(doc, candidate, onDismiss, variant, gridCell);
+    const cardEl = createInlineReplacementCard(
+      doc,
+      candidate,
+      onDismiss,
+      variant,
+      gridCell,
+      onNavigate,
+    );
     if (!cardEl) {
       continue;
     }
@@ -246,6 +276,7 @@ export function swapSingleReplacementCard(
   oldCardEl: HTMLElement,
   nextCandidate: ReplacementVideoCandidate | null,
   onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+  onNavigate?: (videoId: string) => void,
 ): HTMLElement | null {
   if (!nextCandidate) {
     oldCardEl.remove();
@@ -261,6 +292,7 @@ export function swapSingleReplacementCard(
     onDismiss,
     variant,
     gridCell,
+    onNavigate,
   );
   if (!replacement) {
     oldCardEl.remove();

@@ -1,3 +1,4 @@
+import { findPreferredEnglishTrackId } from '../core/audio-track-selector';
 import { classifyPlayerMetadata, unknownClassification } from '../core/classifier';
 import {
   type CompiledFilterPolicy,
@@ -44,6 +45,8 @@ import {
 } from './inline-cards';
 import {
   type FeedPrefetchItem,
+  MSG_FORCE_ORIGINAL_AUDIO,
+  MSG_NAVIGATE_VIDEO,
   MSG_REQUEST_METADATA,
   YOUTUBE_ORIGIN,
   parseVideoIdFromUrl,
@@ -92,6 +95,7 @@ export class YouTubeFilterController {
   private currentVideoId: string | null = null;
   private currentChannelId: string | null = null;
   private currentVideoTopicKey: string | null = null;
+  private currentPreferredEnglishTrackId: string | null = null;
   private allowedOnceVideoId: string | null = null;
   private activeMetadataResolvedFor: string | null = null;
   private activeClassification: ClassificationResult | null = null;
@@ -138,6 +142,9 @@ export class YouTubeFilterController {
     document.addEventListener('yt-navigate-finish', this.handleRouteChange);
     document.addEventListener('play', this.handleVideoPlay, true);
     document.addEventListener('click', this.handleHomepageChipClick, true);
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener(this.handleStorageChanged);
+    }
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', this.bootstrapDom, { once: true });
@@ -216,6 +223,47 @@ export class YouTubeFilterController {
       }
     }, STAGE_MAX_WAIT_MS);
   }
+
+  private readonly handleStorageChanged = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    areaName: string,
+  ): void => {
+    if (areaName !== 'local') {
+      return;
+    }
+
+    const prevEnableInline = this.policy.enableInlineReplacements;
+    const prevForceAudio = this.policy.forceOriginalEnglishAudio;
+    const diff = this.store.applyExternalChanges(changes);
+
+    if (diff.settingsChanged) {
+      this.policy = this.store.getSettings();
+      this.refreshCompiledPolicy();
+      if (!this.policy.enableInlineReplacements) {
+        clearInlineReplacements(document);
+      } else if (!prevEnableInline && supportsInlineReplacements(this.currentSurface)) {
+        this.resetSurfaceStage(this.currentSurface);
+      }
+      if (
+        !prevForceAudio &&
+        this.policy.forceOriginalEnglishAudio &&
+        this.currentVideoId &&
+        this.activeClassification?.language === 'english'
+      ) {
+        this.maybeForceOriginalEnglishAudio(this.currentVideoId, this.activeClassification);
+      }
+    }
+
+    if (diff.cacheChanged) {
+      this.routeRequestedVideoIds.clear();
+      this.transientFailedVideoIds.clear();
+    }
+
+    if (diff.settingsChanged || diff.learnedChanged || diff.cacheChanged) {
+      this.cancelQueuedForKnownChannels();
+      this.scanCardsNow();
+    }
+  };
 
   private readonly handlePageFlush = (): void => {
     void this.store.flush();
@@ -333,6 +381,7 @@ export class YouTubeFilterController {
       this.allowedOnceVideoId = null;
       this.currentChannelId = null;
       this.currentVideoTopicKey = null;
+      this.currentPreferredEnglishTrackId = null;
       this.activeMetadataResolvedFor = null;
       this.activeClassification = null;
       this.clearActiveTimers();
@@ -408,6 +457,7 @@ export class YouTubeFilterController {
     const classification = classifyPlayerMetadata(dto);
     const topicBucket = extractEnglishTopicBucket(dto);
     this.currentVideoTopicKey = topicBucket?.key ?? null;
+    this.currentPreferredEnglishTrackId = findPreferredEnglishTrackId(dto);
     this.activeClassification = classification;
     await this.store.setCachedClassification(
       dto.videoId,
@@ -500,6 +550,23 @@ export class YouTubeFilterController {
     }
   }
 
+  private maybeForceOriginalEnglishAudio(
+    videoId: string,
+    classification: ClassificationResult,
+  ): void {
+    if (!this.policy.forceOriginalEnglishAudio || classification.language !== 'english') {
+      return;
+    }
+    window.postMessage(
+      {
+        type: MSG_FORCE_ORIGINAL_AUDIO,
+        videoId,
+        preferredTrackId: this.currentPreferredEnglishTrackId,
+      },
+      YOUTUBE_ORIGIN,
+    );
+  }
+
   private applyActiveVideoPolicy(videoId: string, classification: ClassificationResult): void {
     if (this.allowedOnceVideoId === videoId) {
       clearPlayerVeil(document);
@@ -514,6 +581,9 @@ export class YouTubeFilterController {
 
     if (decision.action === 'show') {
       clearPlayerVeil(document);
+      if (classification.language === 'english') {
+        this.maybeForceOriginalEnglishAudio(videoId, classification);
+      }
       return;
     }
 
@@ -634,6 +704,34 @@ export class YouTubeFilterController {
     }
   };
 
+  private readonly handleNavigateReplacement = (videoId: string): void => {
+    window.postMessage({ type: MSG_NAVIGATE_VIDEO, videoId }, YOUTUBE_ORIGIN);
+  };
+
+  private recordHomeMetrics(
+    evaluations: readonly CardEvaluation[],
+    indices: readonly number[],
+  ): void {
+    if (this.currentSurface !== 'home') {
+      return;
+    }
+    for (const idx of indices) {
+      const ev = evaluations[idx];
+      if (!ev) {
+        continue;
+      }
+      if (ev.language === 'english') {
+        void this.store.recordHomeVideoMetric(ev.card.videoId, 'english');
+      } else if (
+        ev.language === 'portuguese' ||
+        ev.language === 'other' ||
+        ev.decision?.reason === 'blocked_channel'
+      ) {
+        void this.store.recordHomeVideoMetric(ev.card.videoId, 'non_english');
+      }
+    }
+  }
+
   private readonly handleDismissReplacement = (videoId: string, cardEl: HTMLElement): void => {
     this.replacements.dismissVideo(videoId);
     this.mountedReplacementIds.delete(videoId);
@@ -655,7 +753,13 @@ export class YouTubeFilterController {
     if (nextCandidate) {
       this.mountedReplacementIds.add(nextCandidate.videoId);
     }
-    swapSingleReplacementCard(document, cardEl, nextCandidate, this.handleDismissReplacement);
+    swapSingleReplacementCard(
+      document,
+      cardEl,
+      nextCandidate,
+      this.handleDismissReplacement,
+      this.handleNavigateReplacement,
+    );
   };
 
   private async commitStageWithReplacements(
@@ -746,8 +850,12 @@ export class YouTubeFilterController {
           this.currentSurface,
           toMount,
           this.handleDismissReplacement,
+          this.handleNavigateReplacement,
         );
       }
+
+      this.recordHomeMetrics(evaluations, revealIndices);
+      this.recordHomeMetrics(evaluations, hideIndices);
 
       hideSurfaceSkeleton(document);
       updateEmptyShelves(document, false);
@@ -905,7 +1013,7 @@ export class YouTubeFilterController {
         return;
       }
 
-      if (supportsInlineReplacements(this.currentSurface)) {
+      if (this.policy.enableInlineReplacements && supportsInlineReplacements(this.currentSurface)) {
         void this.commitStageWithReplacements(
           this.routeGeneration,
           evaluations,
@@ -935,6 +1043,8 @@ export class YouTubeFilterController {
             );
           }
         }
+        this.recordHomeMetrics(evaluations, plan.revealIndices);
+        this.recordHomeMetrics(evaluations, plan.hideIndices);
         hideSurfaceSkeleton(document);
         updateEmptyShelves(document, false);
         this.stageState.committed = true;
@@ -960,6 +1070,8 @@ export class YouTubeFilterController {
           applyCardDecision(ev.card.element, ev.card.videoId, ev.decision);
         }
       }
+      this.recordHomeMetrics(evaluations, plan.revealIndices);
+      this.recordHomeMetrics(evaluations, plan.hideIndices);
       this.stageState.committedFrontierIndex = plan.nextFrontierIndex;
       updateEmptyShelves(document, false);
     }

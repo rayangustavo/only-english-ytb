@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   extractFeedItemsFromInitialData,
   extractFeedVideoIdsFromInitialData,
+  navigateToVideoSpa,
   selectBestPlayerMetadata,
+  tryForceOriginalEnglishAudio,
 } from '../../src/content/main-bridge';
 
 describe('selectBestPlayerMetadata', () => {
@@ -127,5 +130,132 @@ describe('extractFeedItemsFromInitialData', () => {
       'JQ9DVTD6fGw',
       '77QG4eYW9s0',
     ]);
+  });
+});
+
+describe('tryForceOriginalEnglishAudio', () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it('switches from pt-BR auto-dubbed audio track to original en-US.4 track', () => {
+    const ptAutoDub = {
+      id: 'pt-BR.10',
+      displayName: 'Portuguese (Brazil) auto-dubbed',
+      isAutoDubbed: true,
+    };
+    const enOriginal = {
+      id: 'en-US.4',
+      displayName: 'English (US) original',
+      isAutoDubbed: false,
+    };
+    const setAudioTrack = vi.fn();
+
+    const player = document.createElement('div') as HTMLElement & {
+      getAvailableAudioTracks?: () => unknown[];
+      getAudioTrack?: () => unknown;
+      setAudioTrack?: (track: unknown) => void;
+    };
+    player.id = 'movie_player';
+    player.getAvailableAudioTracks = () => [ptAutoDub, enOriginal];
+    player.getAudioTrack = () => ptAutoDub;
+    player.setAudioTrack = setAudioTrack;
+    document.body.appendChild(player);
+
+    const outcome = tryForceOriginalEnglishAudio(document, 'en-US.4', false);
+    expect(outcome).toBe('switched');
+    expect(setAudioTrack).toHaveBeenCalledTimes(1);
+    expect(setAudioTrack).toHaveBeenCalledWith(enOriginal);
+  });
+
+  it('is a no-op when the player is already playing the original English track', () => {
+    const ptAutoDub = {
+      id: 'pt-BR.10',
+      displayName: 'Portuguese (Brazil) auto-dubbed',
+      isAutoDubbed: true,
+    };
+    const enOriginal = {
+      id: 'en-US.4',
+      displayName: 'English (US) original',
+      isAutoDubbed: false,
+    };
+    const setAudioTrack = vi.fn();
+
+    const player = document.createElement('div') as HTMLElement & {
+      getAvailableAudioTracks?: () => unknown[];
+      getAudioTrack?: () => unknown;
+      setAudioTrack?: (track: unknown) => void;
+    };
+    player.id = 'movie_player';
+    player.getAvailableAudioTracks = () => [ptAutoDub, enOriginal];
+    player.getAudioTrack = () => enOriginal;
+    player.setAudioTrack = setAudioTrack;
+    document.body.appendChild(player);
+
+    const outcome = tryForceOriginalEnglishAudio(document, 'en-US.4', false);
+    expect(outcome).toBe('already_english');
+    expect(setAudioTrack).not.toHaveBeenCalled();
+  });
+
+  it('returns not_ready when no ready player element exists or player still holds a stale videoId', () => {
+    expect(tryForceOriginalEnglishAudio(document, 'en-US.4', false)).toBe('not_ready');
+    expect(tryForceOriginalEnglishAudio(document, 'en-US.4', true)).toBe('not_ready');
+
+    const player = document.createElement('div') as HTMLElement & {
+      getPlayerResponse?: () => unknown;
+      getAvailableAudioTracks?: () => unknown[];
+      setAudioTrack?: (track: unknown) => void;
+    };
+    player.id = 'movie_player';
+    player.getPlayerResponse = () => ({ videoDetails: { videoId: 'aaaaaaaaaaa' } });
+    player.getAvailableAudioTracks = () => [{ id: 'en-US.4', isAutoDubbed: false }];
+    player.setAudioTrack = vi.fn();
+    document.body.appendChild(player);
+
+    expect(tryForceOriginalEnglishAudio(document, 'en-US.4', false, 'bbbbbbbbbbb')).toBe(
+      'not_ready',
+    );
+  });
+});
+
+describe('navigateToVideoSpa', () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it('dispatches yt-navigate on ytd-app with watchEndpoint for a valid videoId', () => {
+    const app = document.createElement('ytd-app');
+    document.body.appendChild(app);
+
+    let capturedEvent: CustomEvent | null = null;
+    app.addEventListener('yt-navigate', (event) => {
+      capturedEvent = event as CustomEvent;
+    });
+
+    const result = navigateToVideoSpa(document, 'd56mG7DezGs');
+    expect(result).toBe(true);
+    expect(capturedEvent).not.toBeNull();
+    expect(capturedEvent!.bubbles).toBe(true);
+    expect(capturedEvent!.composed).toBe(true);
+    expect(capturedEvent!.detail).toEqual({
+      endpoint: {
+        commandMetadata: {
+          webCommandMetadata: {
+            url: '/watch?v=d56mG7DezGs',
+            webPageType: 'WEB_PAGE_TYPE_WATCH',
+            rootVe: 3832,
+          },
+        },
+        watchEndpoint: { videoId: 'd56mG7DezGs' },
+      },
+    });
+  });
+
+  it('returns false without ytd-app or with an invalid videoId', () => {
+    expect(navigateToVideoSpa(document, 'd56mG7DezGs')).toBe(false);
+
+    const app = document.createElement('ytd-app');
+    document.body.appendChild(app);
+    expect(navigateToVideoSpa(document, 'invalid')).toBe(false);
   });
 });

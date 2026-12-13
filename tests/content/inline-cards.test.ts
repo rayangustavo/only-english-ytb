@@ -154,4 +154,55 @@ describe('inline replacement cards and skeletons', () => {
     const card = items.querySelector<HTMLElement>(`[${REPLACEMENT_ATTR}="true"]`);
     expect(card?.classList.contains('oey-inline-card--sidebar')).toBe(true);
   });
+
+  it('intercepts unmodified left-click via onNavigate when ytd-app is present, and preserves native clicks otherwise', () => {
+    const app = document.createElement('ytd-app');
+    document.body.appendChild(app);
+
+    const onNavigate = vi.fn();
+    const card = createInlineReplacementCard(
+      document,
+      makeCandidate('d56mG7DezGs', 'TypeScript Deep Dive'),
+      vi.fn(),
+      'grid',
+      false,
+      onNavigate,
+    );
+    expect(card).not.toBeNull();
+    app.appendChild(card!);
+
+    const thumbLink = card!.querySelector<HTMLAnchorElement>('.oey-inline-card__thumb-link')!;
+    const titleLink = card!.querySelector<HTMLAnchorElement>('.oey-inline-card__title')!;
+
+    const leftThumbEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    thumbLink.dispatchEvent(leftThumbEvent);
+    expect(leftThumbEvent.defaultPrevented).toBe(true);
+    expect(onNavigate).toHaveBeenCalledWith('d56mG7DezGs');
+
+    const leftTitleEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    titleLink.dispatchEvent(leftTitleEvent);
+    expect(leftTitleEvent.defaultPrevented).toBe(true);
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+
+    const modifierClicks = [
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true }),
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, metaKey: true }),
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, shiftKey: true }),
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, altKey: true }),
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 1 }),
+    ];
+    for (const ev of modifierClicks) {
+      titleLink.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+
+    // Without ytd-app, preserve native anchor navigation.
+    document.body.replaceChildren();
+    document.body.appendChild(card!);
+    const noAppEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    titleLink.dispatchEvent(noAppEvent);
+    expect(noAppEvent.defaultPrevented).toBe(false);
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
 });
