@@ -15,7 +15,7 @@ const CARD_SELECTORS = [
 ].join(',');
 
 const IGNORED_MUTATION_ANCESTORS =
-  '#movie_player, #shorts-player, ytd-comments, ytd-live-chat-frame, #oey-status-pill, #oey-player-veil';
+  '#movie_player, #shorts-player, ytd-comments, ytd-live-chat-frame, #oey-status-pill, #oey-player-veil, [data-oey-replacement="true"]';
 
 export interface DomVideoCard {
   element: HTMLElement;
@@ -39,7 +39,11 @@ export function hasRelevantCardMutations(records: readonly MutationRecord[]): bo
 
     let hasAddedElement = false;
     for (let i = 0; i < record.addedNodes.length; i++) {
-      if (record.addedNodes[i]?.nodeType === 1) {
+      const node = record.addedNodes[i];
+      if (node && node.nodeType === 1) {
+        if (node instanceof HTMLElement && node.hasAttribute('data-oey-replacement')) {
+          continue;
+        }
         hasAddedElement = true;
         break;
       }

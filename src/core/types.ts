@@ -29,6 +29,26 @@ export interface PlayerMetadataDTO {
   captionAudioTracks: readonly CaptionAudioTrackInput[];
   streamingAudioTracks: readonly PlayerAudioTrackInput[];
   captionTracks: readonly CaptionTrackInput[];
+  title?: string | null;
+  category?: string | null;
+  keywords?: readonly string[];
+}
+
+export interface TopicBucket {
+  key: string;
+  query: string;
+}
+
+export interface ReplacementVideoCandidate {
+  videoId: string;
+  title: string;
+  channelName: string;
+  channelUrl: string | null;
+  channelKeys: readonly string[];
+  avatarUrl: string | null;
+  durationText: string | null;
+  viewsText: string | null;
+  publishedText: string | null;
 }
 
 export interface AudioLanguageSignal {

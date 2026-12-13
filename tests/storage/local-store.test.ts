@@ -117,6 +117,43 @@ describe('LocalStore', () => {
     expect(store.getSettings().blockedChannelIds).toEqual(['UC0000000000000000000002']);
   });
 
+  it('tracks learned English channels after 2 confirmed videos and respects 12h topic cache TTL', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
+    await store.load();
+
+    expect(store.isLearnedEnglishChannel(['@fireship'])).toBe(false);
+    expect(await store.recordConfirmedEnglishForChannels(['@fireship'], 'aaaaaaaaaaa')).toBe(false);
+    expect(store.isLearnedEnglishChannel(['@fireship'])).toBe(false);
+    expect(await store.recordConfirmedEnglishForChannels(['@fireship'], 'bbbbbbbbbbb')).toBe(true);
+    expect(store.isLearnedEnglishChannel(['/@Fireship'])).toBe(true);
+
+    // Blocking manually revokes learned English trust.
+    await store.addBlockedChannels(['@fireship']);
+    expect(store.isLearnedEnglishChannel(['@fireship'])).toBe(false);
+
+    await store.setTopicCandidates(
+      'football',
+      [
+        {
+          videoId: 'd56mG7DezGs',
+          title: 'Football Analysis',
+          channelName: 'Tifo',
+          channelUrl: '/@tifo',
+          channelKeys: ['@tifo'],
+          avatarUrl: null,
+          durationText: '10:00',
+          viewsText: '10K views',
+          publishedText: '1 day ago',
+        },
+      ],
+      1_000,
+    );
+
+    expect(store.getTopicCandidates('football', 1_000 + 60_000)).toHaveLength(1);
+    expect(store.getTopicCandidates('football', 1_000 + 13 * 60 * 60 * 1000)).toBeNull();
+  });
+
   it('evicts the least-recently-updated entries in O(1) Map order when exceeding capacity', async () => {
     const { backend } = createMemoryBackend();
     const store = new LocalStore(backend, { maxCacheEntries: 2, flushDelayMs: 0 });

@@ -50,6 +50,16 @@ const alwaysForbiddenPatterns = [
   { name: '/youtubei/', regex: /\/youtubei\// },
 ];
 
+const allowedUrlPrefixesByBundle = {
+  'main-bridge.js': ['https://www.youtube.com'],
+  'controller.js': [
+    'https://www.youtube.com',
+    'https://i.ytimg.com',
+    'https://yt3.ggpht.com',
+    'https://yt3.googleusercontent.com',
+  ],
+};
+
 for (const bundleName of ['main-bridge.js', 'controller.js']) {
   const content = await readFile(resolve(distDir, bundleName), 'utf8');
   for (const { name, regex } of alwaysForbiddenPatterns) {
@@ -58,10 +68,10 @@ for (const bundleName of ['main-bridge.js', 'controller.js']) {
     }
   }
 
-  // Ensure no external https:// origins appear in built code.
+  const allowedPrefixes = allowedUrlPrefixesByBundle[bundleName];
   const urls = content.match(/https?:\/\/[^\s"'`<>\\]+/g) ?? [];
   for (const url of urls) {
-    if (!url.startsWith('https://www.youtube.com')) {
+    if (!allowedPrefixes.some((prefix) => url.startsWith(prefix))) {
       errors.push(`Disallowed external URL "${url}" found in dist/${bundleName}`);
     }
   }
@@ -72,11 +82,12 @@ for (const bundleName of ['main-bridge.js', 'controller.js']) {
 
   if (bundleName === 'controller.js') {
     const fetchMatches = content.match(/\bfetch\s*\(/g) ?? [];
-    if (fetchMatches.length > 1) {
-      errors.push(`Expected at most 1 fetch() call site in dist/controller.js, found ${fetchMatches.length}`);
+    if (fetchMatches.length > 2) {
+      errors.push(`Expected at most 2 fetch() call sites in dist/controller.js, found ${fetchMatches.length}`);
     }
-    if (fetchMatches.length === 1 && !content.includes('credentials: "omit"')) {
-      errors.push('fetch() in dist/controller.js must use credentials: "omit"');
+    const omitMatches = content.match(/credentials:\s*"omit"/g) ?? [];
+    if (omitMatches.length < fetchMatches.length) {
+      errors.push('Every fetch() site in dist/controller.js must use credentials: "omit"');
     }
   }
 }
@@ -89,4 +100,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('Static audit passed: minimal manifest permissions, zero external origins, and credentials-omitted same-origin lookup only.');
+console.log(
+  'Static audit passed: minimal manifest permissions, YouTube-only origins, and credentials-omitted same-origin lookups only.',
+);

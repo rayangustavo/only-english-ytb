@@ -43,6 +43,32 @@ export function toPlayerMetadataDTOFromRaw(
       ? videoDetails.channelId.slice(0, 128)
       : null;
 
+  const title =
+    typeof videoDetails?.title === 'string' && videoDetails.title.trim().length > 0
+      ? videoDetails.title.trim().slice(0, 160)
+      : null;
+
+  const keywords: string[] = [];
+  if (Array.isArray(videoDetails?.keywords)) {
+    for (const kw of videoDetails.keywords) {
+      if (typeof kw === 'string' && kw.trim().length > 0) {
+        keywords.push(kw.trim().slice(0, 48));
+      }
+      if (keywords.length >= 12) {
+        break;
+      }
+    }
+  }
+
+  const microformat = obj.microformat as Record<string, unknown> | undefined;
+  const microRenderer = microformat?.playerMicroformatRenderer as
+    | Record<string, unknown>
+    | undefined;
+  const category =
+    typeof microRenderer?.category === 'string' && microRenderer.category.trim().length > 0
+      ? microRenderer.category.trim().slice(0, 48)
+      : null;
+
   const streamingData = obj.streamingData as Record<string, unknown> | undefined;
   const adaptiveFormats = Array.isArray(streamingData?.adaptiveFormats)
     ? streamingData.adaptiveFormats
@@ -146,7 +172,7 @@ export function toPlayerMetadataDTOFromRaw(
   }
   const captionTracks = [...priorityCaptions, ...otherCaptions].slice(0, MAX_TRACKS);
 
-  return {
+  const dto: PlayerMetadataDTO = {
     videoId,
     channelId,
     defaultAudioTrackIndex,
@@ -154,6 +180,16 @@ export function toPlayerMetadataDTOFromRaw(
     streamingAudioTracks,
     captionTracks,
   };
+  if (title !== null) {
+    dto.title = title;
+  }
+  if (category !== null) {
+    dto.category = category;
+  }
+  if (keywords.length > 0) {
+    dto.keywords = keywords;
+  }
+  return dto;
 }
 
 export class IncrementalPlayerResponseScanner {

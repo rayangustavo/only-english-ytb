@@ -8,6 +8,7 @@ Local-only Microsoft Edge extension (Manifest V3, TypeScript) that filters YouTu
 - Default `strict` mode shows `english` and hides/veils `portuguese`, `other`, and `unknown`.
 - Resolves original audio tracks (`.4` / `defaultAudioTrackIndex`) and unambiguous single-audio ASR captions (`kind: "asr"`) without being misled by AI auto-dubs or auto-translated titles.
 - Inspects uncached feed cards pre-paint via throttled streaming same-origin `GET https://www.youtube.com/watch?v=<id>` (`credentials: "omit"`, early stream cancel after `ytInitialPlayerResponse`, no cookies sent, no watch-history pollution, max 3 concurrent requests, circuit breaker on HTTP 429/403) while keeping unverified cards invisible (zero flash, zero blur).
+- Replaces sparse Homepage feeds inline with audio-verified analogous English videos mapped from blocked video topics (local PT→EN glossary + YouTube category, 12 h topic cache, max 2 `credentials: "omit"` searches per visit, auto-decaying to zero once native English recommendations reach 12+ cards, with hover `×` dismiss and `Alt+Shift+E` pause shortcut).
 - Runs 100% locally with zero external APIs, backends, analytics, or speech processing.
 - Persists a bounded `chrome.storage.local` `videoId` cache plus local channel lists (`allowedChannelIds` / `blockedChannelIds`, including automatic local blocking after 2 distinct confirmed non-English videos from a non-allowlisted channel).
 

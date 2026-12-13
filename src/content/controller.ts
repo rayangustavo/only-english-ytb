@@ -6,6 +6,7 @@ import {
   evaluateCompiledFilterDecision,
   matchesChannelSet,
 } from '../core/filter';
+import { extractEnglishTopicBucket } from '../core/topic-extractor';
 import type { ClassificationResult, FilterPolicy, PlayerMetadataDTO } from '../core/types';
 import { LocalStore } from '../storage/local-store';
 import {
@@ -20,6 +21,7 @@ import {
   updateStatusPill,
 } from './dom-actions';
 import { findVideoCards, hasRelevantCardMutations } from './dom-cards';
+import { clearInlineReplacements, syncInlineReplacements } from './inline-cards';
 import {
   type FeedPrefetchItem,
   MSG_REQUEST_METADATA,
@@ -28,10 +30,12 @@ import {
   validateFeedPrefetchMessage,
   validatePlayerMetadataMessage,
 } from './protocol';
+import { ReplacementEngine } from './replacement-engine';
 import { WatchMetadataFetcher } from './watch-metadata-fetcher';
 
 const ACTIVE_VIDEO_FALLBACK_FETCH_MS = 1400;
 const ACTIVE_VIDEO_FAIL_CLOSED_MS = 3000;
+const REPLACEMENT_DEBOUNCE_MS = 350;
 const MAX_LOOKAHEAD_BATCH = 24;
 const INITIAL_ROUTE_LOOKUP_BUDGET = 40;
 const SCROLL_BUDGET_INCREMENT = 24;
@@ -47,6 +51,7 @@ interface AppliedCardRecord {
 export class YouTubeFilterController {
   private readonly store: LocalStore;
   private readonly fetcher: WatchMetadataFetcher;
+  private readonly replacements: ReplacementEngine;
   private policy: FilterPolicy = {
     ...DEFAULT_FILTER_POLICY,
     allowedChannelIds: [],
@@ -69,6 +74,8 @@ export class YouTubeFilterController {
   private cardChannelHints = new Map<string, string[]>();
   private appliedCards = new WeakMap<HTMLElement, AppliedCardRecord>();
   private scanFrameId: number | null = null;
+  private replacementTimer: number | null = null;
+  private replacementGeneration = 0;
   private fallbackFetchTimer: number | null = null;
   private failClosedTimer: number | null = null;
   private observer: MutationObserver | null = null;
@@ -79,6 +86,7 @@ export class YouTubeFilterController {
   ) {
     this.store = store;
     this.fetcher = fetcher;
+    this.replacements = new ReplacementEngine({ store: this.store, fetcher: this.fetcher });
   }
 
   async start(): Promise<void> {
@@ -90,9 +98,11 @@ export class YouTubeFilterController {
     window.addEventListener('message', this.handleMessage);
     window.addEventListener('scroll', this.handleScroll, { passive: true });
     window.addEventListener('pagehide', this.handlePageFlush);
+    window.addEventListener('keydown', this.handleKeydown);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     document.addEventListener('yt-navigate-finish', this.handleRouteChange);
     document.addEventListener('play', this.handleVideoPlay, true);
+    document.addEventListener('click', this.handleHomepageChipClick, true);
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', this.bootstrapDom, { once: true });
@@ -117,7 +127,8 @@ export class YouTubeFilterController {
       }
       return (
         matchesChannelSet(this.compiledPolicy.blockedSet, hints) ||
-        matchesChannelSet(this.compiledPolicy.allowedSet, hints)
+        matchesChannelSet(this.compiledPolicy.allowedSet, hints) ||
+        this.store.isLearnedEnglishChannel(hints)
       );
     });
   }
@@ -131,6 +142,43 @@ export class YouTubeFilterController {
       void this.store.flush();
     }
   };
+
+  private readonly handleKeydown = (event: KeyboardEvent): void => {
+    if (!event.altKey || !event.shiftKey || event.key.toLowerCase() !== 'e') {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    this.togglePauseOnPage();
+  };
+
+  private readonly handleHomepageChipClick = (event: Event): void => {
+    if (window.location.pathname !== '/') {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest('yt-chip-cloud-chip-renderer')) {
+      this.replacementGeneration += 1;
+      clearInlineReplacements(document);
+      this.scheduleReplacementSync();
+    }
+  };
+
+  private togglePauseOnPage(): void {
+    this.pausedOnPage = !this.pausedOnPage;
+    this.refreshCompiledPolicy();
+    if (this.pausedOnPage) {
+      clearInlineReplacements(document);
+    }
+    this.scanCardsNow();
+  }
 
   private readonly bootstrapDom = (): void => {
     this.attachObserver();
@@ -181,6 +229,10 @@ export class YouTubeFilterController {
 
     if (routeChanged) {
       this.fetcher.clearQueue();
+      this.replacements.resetRoute();
+      this.replacementGeneration += 1;
+      this.clearReplacementTimer();
+      clearInlineReplacements(document);
       this.transientFailedVideoIds.clear();
       this.routeRequestedVideoIds.clear();
       this.cardChannelHints.clear();
@@ -264,22 +316,29 @@ export class YouTubeFilterController {
     this.activeMetadataResolvedFor = dto.videoId;
 
     const classification = classifyPlayerMetadata(dto);
+    const topicBucket = extractEnglishTopicBucket(dto);
     this.activeClassification = classification;
-    await this.store.setCachedClassification(dto.videoId, classification, Date.now(), dto.channelId);
+    await this.store.setCachedClassification(
+      dto.videoId,
+      classification,
+      Date.now(),
+      dto.channelId,
+      topicBucket?.key ?? null,
+    );
 
-    if (
-      dto.channelId &&
-      classification.isReliableAudioSignal &&
-      (classification.language === 'portuguese' || classification.language === 'other')
-    ) {
-      const newlyBlocked = await this.store.recordConfirmedNonEnglishForChannels(
-        [dto.channelId],
-        dto.videoId,
-      );
-      if (newlyBlocked) {
-        this.policy = this.store.getSettings();
-        this.refreshCompiledPolicy();
-        this.cancelQueuedForKnownChannels();
+    if (dto.channelId && classification.isReliableAudioSignal) {
+      if (classification.language === 'english') {
+        await this.store.recordConfirmedEnglishForChannels([dto.channelId], dto.videoId);
+      } else if (classification.language === 'portuguese' || classification.language === 'other') {
+        const newlyBlocked = await this.store.recordConfirmedNonEnglishForChannels(
+          [dto.channelId],
+          dto.videoId,
+        );
+        if (newlyBlocked) {
+          this.policy = this.store.getSettings();
+          this.refreshCompiledPolicy();
+          this.cancelQueuedForKnownChannels();
+        }
       }
     }
 
@@ -350,6 +409,13 @@ export class YouTubeFilterController {
     }
   }
 
+  private clearReplacementTimer(): void {
+    if (this.replacementTimer !== null) {
+      window.clearTimeout(this.replacementTimer);
+      this.replacementTimer = null;
+    }
+  }
+
   private applyActiveVideoPolicy(videoId: string, classification: ClassificationResult): void {
     if (this.allowedOnceVideoId === videoId) {
       clearPlayerVeil(document);
@@ -399,7 +465,8 @@ export class YouTubeFilterController {
     }
     if (
       matchesChannelSet(this.compiledPolicy.allowedSet, cardChannelKeys) ||
-      matchesChannelSet(this.compiledPolicy.blockedSet, cardChannelKeys)
+      matchesChannelSet(this.compiledPolicy.blockedSet, cardChannelKeys) ||
+      this.store.isLearnedEnglishChannel(cardChannelKeys)
     ) {
       return false;
     }
@@ -426,22 +493,37 @@ export class YouTubeFilterController {
       }
 
       const classification = classifyPlayerMetadata(dto);
-      await this.store.setCachedClassification(videoId, classification, Date.now(), dto.channelId);
+      const topicBucket = extractEnglishTopicBucket(dto);
+      await this.store.setCachedClassification(
+        videoId,
+        classification,
+        Date.now(),
+        dto.channelId,
+        topicBucket?.key ?? null,
+      );
 
-      if (
-        classification.isReliableAudioSignal &&
-        (classification.language === 'portuguese' || classification.language === 'other')
-      ) {
-        const hints = this.cardChannelHints.get(videoId) ?? cardChannelKeys;
-        const allChannelKeys = dto.channelId ? [...hints, dto.channelId] : [...hints];
-        const newlyBlocked = await this.store.recordConfirmedNonEnglishForChannels(
-          allChannelKeys,
-          videoId,
-        );
-        if (newlyBlocked) {
-          this.policy = this.store.getSettings();
-          this.refreshCompiledPolicy();
-          this.cancelQueuedForKnownChannels();
+      const hints = this.cardChannelHints.get(videoId) ?? cardChannelKeys;
+      const allChannelKeys = dto.channelId ? [...hints, dto.channelId] : [...hints];
+
+      if (classification.isReliableAudioSignal) {
+        if (classification.language === 'english') {
+          const learned = await this.store.recordConfirmedEnglishForChannels(
+            allChannelKeys,
+            videoId,
+          );
+          if (learned) {
+            this.cancelQueuedForKnownChannels();
+          }
+        } else if (classification.language === 'portuguese' || classification.language === 'other') {
+          const newlyBlocked = await this.store.recordConfirmedNonEnglishForChannels(
+            allChannelKeys,
+            videoId,
+          );
+          if (newlyBlocked) {
+            this.policy = this.store.getSettings();
+            this.refreshCompiledPolicy();
+            this.cancelQueuedForKnownChannels();
+          }
         }
       }
 
@@ -468,6 +550,62 @@ export class YouTubeFilterController {
     }
   };
 
+  private scheduleReplacementSync(delayMs = REPLACEMENT_DEBOUNCE_MS): void {
+    if (window.location.pathname !== '/' || !this.compiledPolicy.enabled) {
+      return;
+    }
+    this.clearReplacementTimer();
+    this.replacementTimer = window.setTimeout(() => {
+      this.replacementTimer = null;
+      void this.runHomepageReplacementSync();
+    }, delayMs);
+  }
+
+  private async runHomepageReplacementSync(): Promise<void> {
+    if (window.location.pathname !== '/' || !this.compiledPolicy.enabled) {
+      clearInlineReplacements(document);
+      return;
+    }
+
+    const generation = this.replacementGeneration;
+    const cards = findVideoCards(document);
+    let nativeEnglishCount = 0;
+    const blockedTopicCounts = new Map<string, number>();
+    const existingVideoIds = new Set<string>();
+
+    for (const card of cards) {
+      existingVideoIds.add(card.videoId);
+      if (card.element.dataset.oeyVisible === 'true') {
+        nativeEnglishCount += 1;
+        continue;
+      }
+      const entry = this.store.getCachedEntry(card.videoId);
+      if (entry?.topicKey && (entry.language === 'portuguese' || entry.language === 'other')) {
+        blockedTopicCounts.set(entry.topicKey, (blockedTopicCounts.get(entry.topicKey) ?? 0) + 1);
+      }
+    }
+
+    const replacements = await this.replacements.resolveReplacements({
+      nativeEnglishCount,
+      blockedTopicCounts,
+      existingVideoIds,
+      compiledPolicy: this.compiledPolicy,
+    });
+
+    if (
+      generation !== this.replacementGeneration ||
+      window.location.pathname !== '/' ||
+      !this.compiledPolicy.enabled
+    ) {
+      return;
+    }
+
+    syncInlineReplacements(document, replacements, !this.compiledPolicy.enabled, (dismissedId) => {
+      this.replacements.dismissVideo(dismissedId);
+      this.scheduleReplacementSync(0);
+    });
+  }
+
   private scanCardsNow(): void {
     const compiled = this.compiledPolicy;
     const version = this.policyVersion;
@@ -493,16 +631,31 @@ export class YouTubeFilterController {
         ? [...card.channelKeys, cachedEntry.channelId]
         : card.channelKeys;
 
+      const isAllowedChannel = matchesChannelSet(compiled.allowedSet, allChannelKeys);
+      const isBlockedChannel = matchesChannelSet(compiled.blockedSet, allChannelKeys);
+      const isLearnedEnglish =
+        !isBlockedChannel && this.store.isLearnedEnglishChannel(allChannelKeys);
+
       const resolvedByPolicyOrCache =
         !compiled.enabled ||
-        matchesChannelSet(compiled.allowedSet, allChannelKeys) ||
-        matchesChannelSet(compiled.blockedSet, allChannelKeys) ||
+        isAllowedChannel ||
+        isBlockedChannel ||
+        isLearnedEnglish ||
         cached !== null ||
         this.transientFailedVideoIds.has(card.videoId) ||
         this.fetcher.isCircuitOpen();
 
       if (resolvedByPolicyOrCache) {
-        const classification = cached ?? unknownClassification();
+        const classification: ClassificationResult =
+          cached ??
+          (isLearnedEnglish
+            ? {
+                language: 'english',
+                rawCode: 'en',
+                source: 'audio_track_original',
+                isReliableAudioSignal: true,
+              }
+            : unknownClassification());
         const decision = evaluateCompiledFilterDecision(classification, compiled, allChannelKeys);
         applyCardDecision(card.element, card.videoId, decision);
         this.appliedCards.set(card.element, {
@@ -534,6 +687,9 @@ export class YouTubeFilterController {
     if (anyCardChanged || this.lastShelfPolicyVersion !== version) {
       updateEmptyShelves(document, !compiled.enabled);
       this.lastShelfPolicyVersion = version;
+      if (window.location.pathname === '/' && compiled.enabled) {
+        this.scheduleReplacementSync();
+      }
     }
 
     if (this.currentVideoId && this.activeClassification) {
@@ -555,9 +711,7 @@ export class YouTubeFilterController {
       },
       {
         onTogglePause: () => {
-          this.pausedOnPage = !this.pausedOnPage;
-          this.refreshCompiledPolicy();
-          this.scanCardsNow();
+          this.togglePauseOnPage();
         },
         onAllowActiveChannel: () => {
           if (!this.currentChannelId) {

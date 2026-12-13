@@ -30,7 +30,10 @@
 - Zero requests to external origins, third-party APIs, backends, analytics, or telemetry.
 - Zero calls to `/youtubei/v1/*`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, or dynamic script/image tags.
 - `dist/main-bridge.js` (`MAIN` world) makes zero network requests.
-- `dist/controller.js` (`ISOLATED` world) permits only one bounded `fetch` call site (`src/content/watch-metadata-fetcher.ts`): same-origin `GET https://www.youtube.com/watch?v=<11-char-id>` with `credentials: "omit"` (no session cookies sent, no watch history recorded), capped at 3 concurrent requests, paced at 120 ms, streamed with early abort once `ytInitialPlayerResponse` closes, lookahead-bounded per route/scroll, and protected by a 60 s circuit breaker on HTTP 429/403 or repeated failures.
+- `dist/controller.js` (`ISOLATED` world) permits only two bounded `fetch` call sites, both same-origin `https://www.youtube.com` with `credentials: "omit"` (no session cookies sent, zero watch/search history pollution):
+  - `src/content/watch-metadata-fetcher.ts`: `GET https://www.youtube.com/watch?v=<11-char-id>` (max 3 concurrent, 120 ms pacing, streaming early abort after `ytInitialPlayerResponse`, 60 s circuit breaker on HTTP 429/403).
+  - `src/content/replacement-engine.ts`: `GET https://www.youtube.com/results?search_query=...&hl=en&gl=US&sp=EgIIBA==` (max 2 searches per Homepage visit, 12 h topic cache, 60 s cooldown on HTTP 429/403).
+- Rendered replacement card images are restricted strictly to YouTube's official image CDNs (`https://i.ytimg.com`, `https://yt3.ggpht.com`, `https://yt3.googleusercontent.com`).
 - No remote code execution, no `eval`, no `new Function`, and no `unsafe-inline` scripts.
 - Verified automatically by `npm run audit:static` against the built bundles in `dist/`.
 

@@ -6,7 +6,7 @@ Local-only Microsoft Edge extension (Manifest V3, TypeScript) that filters YouTu
 
 ## Non-Negotiable Constraints
 
-- **Local execution only:** Zero backend services, zero external APIs, zero analytics, zero telemetry. The only permitted network call is same-origin `GET https://www.youtube.com/watch?v=<11-char-id>` with `credentials: "omit"` (throttled, viewport-scoped, cached in `chrome.storage.local`) inside `src/content/watch-metadata-fetcher.ts` to classify visible feed cards pre-click without polluting watch history.
+- **Local execution only:** Zero backend services, zero external APIs, zero analytics, zero telemetry. The only permitted network calls are same-origin `GET https://www.youtube.com/watch?v=<11-char-id>` (`src/content/watch-metadata-fetcher.ts`) and `GET https://www.youtube.com/results?...` (`src/content/replacement-engine.ts`), both strictly with `credentials: "omit"`, bounded/throttled, and cached in `chrome.storage.local` so neither watch history nor search history is polluted.
 - **No undocumented internal APIs:** Never call `/youtubei/v1/*` or other internal YouTube endpoints unless documented and explicitly approved first.
 - **No media processing:** No speech recognition, audio capture, or video downloading.
 - **Minimal permissions:** Restrict `content_scripts` to `https://www.youtube.com/*`. Use `chrome.storage.local` (never `sync`) only when persistence is needed. Do not add broad permissions (`tabs`, `cookies`, `webRequest`, `<all_urls>`).
