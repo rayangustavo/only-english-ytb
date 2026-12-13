@@ -10,9 +10,16 @@ const SHORTS_SHELF_SELECTOR =
   'ytd-reel-shelf-renderer, grid-shelf-view-model, ytd-rich-shelf-renderer[is-shorts]';
 const SHORTS_SHELF_ITEM_SELECTOR =
   'ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-reel-item-renderer, ytd-rich-item-renderer';
+const NEXT_SHORT_SELECTORS = [
+  'ytd-shorts #navigation-button-down button',
+  '#navigation-button-down button',
+  'ytd-shorts button[aria-label*="Next" i]',
+  'ytd-shorts button[aria-label*="Próximo" i]',
+] as const;
 
 export interface PlayerVeilCallbacks {
   channelId: string | null;
+  extraNote?: string | null;
   onAllowOnce: (videoId: string) => void;
   onHideChannel?: (channelId: string) => void;
 }
@@ -131,6 +138,24 @@ export function pauseVideosInside(container: ParentNode): void {
   }
 }
 
+export function triggerNextShortNavigation(doc: Document): boolean {
+  for (const selector of NEXT_SHORT_SELECTORS) {
+    const candidates = doc.querySelectorAll<HTMLElement>(selector);
+    for (const candidate of candidates) {
+      const isDisabled =
+        ('disabled' in candidate && Boolean((candidate as HTMLButtonElement).disabled)) ||
+        candidate.hasAttribute('disabled') ||
+        candidate.getAttribute('aria-disabled') === 'true';
+      if (isDisabled) {
+        continue;
+      }
+      candidate.click();
+      return true;
+    }
+  }
+  return false;
+}
+
 export function clearPlayerVeil(doc: Document): void {
   const existing = doc.getElementById(VEIL_ID);
   if (existing) {
@@ -150,13 +175,15 @@ export function renderPlayerVeil(
 
   const existing = doc.getElementById(VEIL_ID);
   const channelKey = callbacks.channelId ?? '';
+  const extraNote = callbacks.extraNote?.trim() ?? '';
   if (
     existing &&
     existing.parentElement === container &&
     existing.dataset.oeyVideoId === videoId &&
     existing.dataset.oeyLanguage === classification.language &&
     existing.dataset.oeySource === classification.source &&
-    existing.dataset.oeyChannelId === channelKey
+    existing.dataset.oeyChannelId === channelKey &&
+    (existing.dataset.oeyNote ?? '') === extraNote
   ) {
     return existing;
   }
@@ -171,6 +198,9 @@ export function renderPlayerVeil(
   veil.dataset.oeyLanguage = classification.language;
   veil.dataset.oeySource = classification.source;
   veil.dataset.oeyChannelId = channelKey;
+  if (extraNote.length > 0) {
+    veil.dataset.oeyNote = extraNote;
+  }
   veil.setAttribute('role', 'region');
   veil.setAttribute('aria-label', 'Video hidden by language filter');
 
@@ -215,6 +245,12 @@ export function renderPlayerVeil(
 
   card.appendChild(heading);
   card.appendChild(detail);
+  if (extraNote.length > 0) {
+    const noteEl = doc.createElement('div');
+    noteEl.className = 'oey-player-veil__detail';
+    noteEl.textContent = extraNote;
+    card.appendChild(noteEl);
+  }
   card.appendChild(actions);
   veil.appendChild(card);
   container.appendChild(veil);

@@ -21,6 +21,42 @@ export interface DomVideoCard {
   element: HTMLElement;
   videoId: string;
   channelKeys: string[];
+  titleText: string | null;
+}
+
+const TITLE_SELECTORS = ['#video-title', 'a#video-title-link', 'h3'] as const;
+const MAX_TITLE_HINT_LENGTH = 160;
+
+function normalizeTitleHint(raw: string | null | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (collapsed.length === 0) {
+    return null;
+  }
+  return collapsed.slice(0, MAX_TITLE_HINT_LENGTH);
+}
+
+// Used solely as a topic-bucket hint for replacement queries, never for language classification.
+function extractTitleText(element: HTMLElement, videoLink: HTMLAnchorElement): string | null {
+  for (const selector of TITLE_SELECTORS) {
+    const node = element.querySelector<HTMLElement>(selector);
+    if (!node) {
+      continue;
+    }
+    const text =
+      normalizeTitleHint(node.textContent) ??
+      normalizeTitleHint(node.getAttribute('title')) ??
+      normalizeTitleHint(node.getAttribute('aria-label'));
+    if (text !== null) {
+      return text;
+    }
+  }
+  return (
+    normalizeTitleHint(videoLink.getAttribute('title')) ??
+    normalizeTitleHint(videoLink.getAttribute('aria-label'))
+  );
 }
 
 interface CachedCardExtraction {
@@ -92,7 +128,8 @@ export function extractCardInfo(element: HTMLElement): DomVideoCard | null {
     cached.videoLink.isConnected &&
     element.contains(cached.videoLink) &&
     cached.videoLink.getAttribute('href') === cached.href &&
-    cached.card.channelKeys.length > 0
+    cached.card.channelKeys.length > 0 &&
+    cached.card.titleText !== null
   ) {
     return cached.card;
   }
@@ -141,6 +178,7 @@ export function extractCardInfo(element: HTMLElement): DomVideoCard | null {
     element,
     videoId,
     channelKeys: Array.from(channelKeySet),
+    titleText: extractTitleText(element, videoLink),
   };
   extractionCache.set(element, { videoLink, href: videoHref, card });
   return card;

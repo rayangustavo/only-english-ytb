@@ -10,6 +10,7 @@ import {
   markCardUnresolved,
   renderPlayerVeil,
   syncPausedRootClass,
+  triggerNextShortNavigation,
   updateEmptyShelves,
   updateStatusPill,
 } from '../../src/content/dom-actions';
@@ -65,6 +66,86 @@ describe('DOM card extraction and actions', () => {
     expect(cards[0]?.channelKeys).toEqual(['@fireship']);
     expect(cards[1]?.channelKeys).toEqual(['UCWv7vMbMWH4-V0ZXdmDpPBA']);
     expect(cards[2]?.channelKeys).toEqual(['@programmingwithmosh']);
+  });
+
+  it('extracts normalized titleText hints across card layouts and caps length at 160 chars', () => {
+    const richItem = document.createElement('ytd-rich-item-renderer');
+    const titleEl = document.createElement('span');
+    titleEl.id = 'video-title';
+    titleEl.textContent = '   TypeScript   5.8\n  Deep   Dive  ';
+    richItem.append(
+      createElementWithHref('a', '/watch?v=JQ9DVTD6fGw'),
+      createElementWithHref('a', '/@Fireship'),
+      titleEl,
+    );
+
+    const h3Card = document.createElement('yt-lockup-view-model');
+    const h3 = document.createElement('h3');
+    h3.textContent = 'A'.repeat(200);
+    h3Card.append(createElementWithHref('a', '/watch?v=d56mG7DezGs'), h3);
+
+    const linkAttrCard = document.createElement('ytm-shorts-lockup-view-model');
+    const shortLink = createElementWithHref('a', '/shorts/77QG4eYW9s0');
+    shortLink.setAttribute('aria-label', '  Quick  guitar   lesson  ');
+    linkAttrCard.append(shortLink);
+
+    const emptyTitleCard = document.createElement('ytd-video-renderer');
+    emptyTitleCard.append(createElementWithHref('a', '/watch?v=ZVnjOPwW4ZA'));
+
+    document.body.append(richItem, h3Card, linkAttrCard, emptyTitleCard);
+
+    const cards = findVideoCards(document);
+    expect(cards.map((c) => c.titleText)).toEqual([
+      'TypeScript 5.8 Deep Dive',
+      'A'.repeat(160),
+      'Quick guitar lesson',
+      null,
+    ]);
+  });
+
+  it('renders optional extraNote on player veil and clicks next enabled Shorts navigation button', () => {
+    const player = document.createElement('div');
+    player.id = 'shorts-player';
+    document.body.appendChild(player);
+
+    const classification: ClassificationResult = {
+      language: 'portuguese',
+      rawCode: 'pt-BR',
+      source: 'audio_track_original',
+      isReliableAudioSignal: true,
+    };
+
+    const note = 'Auto-skip paused after 5 consecutive non-English Shorts.';
+    const veil = renderPlayerVeil(document, player, '77QG4eYW9s0', classification, {
+      channelId: null,
+      extraNote: note,
+      onAllowOnce: vi.fn(),
+    });
+    expect(veil.dataset.oeyNote).toBe(note);
+    expect(veil.textContent).toContain(note);
+
+    expect(triggerNextShortNavigation(document)).toBe(false);
+
+    const shorts = document.createElement('ytd-shorts');
+    const navDown = document.createElement('div');
+    navDown.id = 'navigation-button-down';
+    const disabledBtn = document.createElement('button');
+    disabledBtn.disabled = true;
+    const onDisabledClick = vi.fn();
+    disabledBtn.addEventListener('click', onDisabledClick);
+    navDown.appendChild(disabledBtn);
+
+    const fallbackNext = document.createElement('button');
+    fallbackNext.setAttribute('aria-label', 'Next video');
+    const onNextClick = vi.fn();
+    fallbackNext.addEventListener('click', onNextClick);
+
+    shorts.append(navDown, fallbackNext);
+    document.body.appendChild(shorts);
+
+    expect(triggerNextShortNavigation(document)).toBe(true);
+    expect(onDisabledClick).not.toHaveBeenCalled();
+    expect(onNextClick).toHaveBeenCalledTimes(1);
   });
 
   it('keeps unresolved cards hidden via missing data-oey-visible, reveals english cards, and resets cleanly on recycling', () => {

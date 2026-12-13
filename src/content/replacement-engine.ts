@@ -29,6 +29,7 @@ const DEFAULT_TARGET_VISIBLE_ENGLISH = 12;
 const DEFAULT_MAX_REPLACEMENTS_PER_PAGE = 8;
 const DEFAULT_MAX_SEARCHES_PER_ROUTE = 2;
 const DEFAULT_COOLDOWN_MS = 60_000;
+const VERIFY_BATCH_SIZE = 3;
 // YouTube search filter "sp=EgIIBA==" restricts results to videos uploaded this month.
 const RECENT_VIDEOS_SP_FILTER = 'EgIIBA==';
 
@@ -66,10 +67,13 @@ export class ReplacementEngine {
 
   dismissVideo(videoId: string): void {
     this.dismissedVideoIds.add(videoId);
+    void this.store.markReplacementDismissed(videoId, this.now());
   }
 
   isDismissed(videoId: string): boolean {
-    return this.dismissedVideoIds.has(videoId);
+    return (
+      this.dismissedVideoIds.has(videoId) || this.store.isReplacementDismissed(videoId, this.now())
+    );
   }
 
   private isRateLimited(): boolean {
@@ -94,11 +98,29 @@ export class ReplacementEngine {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 2);
 
+    const now = this.now();
     const pools: ReplacementVideoCandidate[][] = [];
     for (const [topicKey] of sortedTopics) {
       const candidates = await this.getOrFetchTopicCandidates(topicKey);
       if (candidates.length > 0) {
-        pools.push(candidates);
+        const unseen: ReplacementVideoCandidate[] = [];
+        const seen: Array<{ candidate: ReplacementVideoCandidate; shownAt: number }> = [];
+        for (const candidate of candidates) {
+          if (this.isDismissed(candidate.videoId)) {
+            continue;
+          }
+          const recent = this.store.getRecentReplacementEntry(candidate.videoId, now);
+          if (recent === null) {
+            unseen.push(candidate);
+          } else {
+            seen.push({ candidate, shownAt: recent.shownAt });
+          }
+        }
+        seen.sort((a, b) => a.shownAt - b.shownAt);
+        const ordered = [...unseen, ...seen.map((entry) => entry.candidate)];
+        if (ordered.length > 0) {
+          pools.push(ordered);
+        }
       }
     }
 
@@ -121,34 +143,52 @@ export class ReplacementEngine {
     const verified: ReplacementVideoCandidate[] = [];
     const usedVideoIds = new Set<string>(context.existingVideoIds);
     const usedChannelKeys = new Set<string>();
+    let cursor = 0;
 
-    for (const candidate of interleaved) {
-      if (verified.length >= deficit) {
+    while (verified.length < deficit && cursor < interleaved.length) {
+      const batchLimit = Math.min(VERIFY_BATCH_SIZE, deficit - verified.length);
+      const batch: ReplacementVideoCandidate[] = [];
+      const batchChannelKeys = new Set<string>();
+
+      while (batch.length < batchLimit && cursor < interleaved.length) {
+        const candidate = interleaved[cursor]!;
+        cursor += 1;
+
+        if (usedVideoIds.has(candidate.videoId) || this.isDismissed(candidate.videoId)) {
+          continue;
+        }
+        if (matchesChannelSet(context.compiledPolicy.blockedSet, candidate.channelKeys)) {
+          continue;
+        }
+        if (candidate.channelKeys.some((k) => usedChannelKeys.has(k) || batchChannelKeys.has(k))) {
+          continue;
+        }
+
+        usedVideoIds.add(candidate.videoId);
+        for (const key of candidate.channelKeys) {
+          batchChannelKeys.add(key);
+        }
+        batch.push(candidate);
+      }
+
+      if (batch.length === 0) {
         break;
       }
-      if (usedVideoIds.has(candidate.videoId) || this.dismissedVideoIds.has(candidate.videoId)) {
-        continue;
-      }
-      if (matchesChannelSet(context.compiledPolicy.blockedSet, candidate.channelKeys)) {
-        continue;
-      }
-      if (candidate.channelKeys.some((k) => usedChannelKeys.has(k))) {
-        continue;
-      }
 
-      const isConfirmedEnglish = await this.verifyCandidateEnglish(
-        candidate,
-        context.compiledPolicy,
+      const results = await Promise.all(
+        batch.map((candidate) => this.verifyCandidateEnglish(candidate, context.compiledPolicy)),
       );
-      if (!isConfirmedEnglish) {
-        continue;
-      }
 
-      usedVideoIds.add(candidate.videoId);
-      for (const key of candidate.channelKeys) {
-        usedChannelKeys.add(key);
+      for (let i = 0; i < batch.length; i++) {
+        const candidate = batch[i]!;
+        if (!results[i]) {
+          continue;
+        }
+        for (const key of candidate.channelKeys) {
+          usedChannelKeys.add(key);
+        }
+        verified.push(candidate);
       }
-      verified.push(candidate);
     }
 
     return verified;

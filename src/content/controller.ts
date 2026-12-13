@@ -7,6 +7,7 @@ import {
   evaluateCompiledFilterDecision,
   matchesChannelSet,
 } from '../core/filter';
+import { ShortsSkipper } from '../core/shorts-skipper';
 import {
   type StagedCardInput,
   type SurfaceKind,
@@ -34,6 +35,7 @@ import {
   pauseVideosInside,
   renderPlayerVeil,
   syncPausedRootClass,
+  triggerNextShortNavigation,
   updateEmptyShelves,
   updateStatusPill,
 } from './dom-actions';
@@ -81,6 +83,7 @@ export class YouTubeFilterController {
   private readonly store: LocalStore;
   private readonly fetcher: WatchMetadataFetcher;
   private readonly replacements: ReplacementEngine;
+  private readonly shortsSkipper = new ShortsSkipper();
   private policy: FilterPolicy = {
     ...DEFAULT_FILTER_POLICY,
     allowedChannelIds: [],
@@ -117,6 +120,7 @@ export class YouTubeFilterController {
   private scanFrameId: number | null = null;
   private fallbackFetchTimer: number | null = null;
   private failClosedTimer: number | null = null;
+  private shortsSkipTimer: number | null = null;
   private observer: MutationObserver | null = null;
 
   constructor(
@@ -239,6 +243,9 @@ export class YouTubeFilterController {
     if (diff.settingsChanged) {
       this.policy = this.store.getSettings();
       this.refreshCompiledPolicy();
+      if (!this.policy.autoSkipNonEnglishShorts) {
+        this.clearShortsSkipTimer();
+      }
       if (!this.policy.enableInlineReplacements) {
         clearInlineReplacements(document);
       } else if (!prevEnableInline && supportsInlineReplacements(this.currentSurface)) {
@@ -366,6 +373,10 @@ export class YouTubeFilterController {
     this.currentVideoId = nextVideoId;
 
     if (routeChanged) {
+      this.clearShortsSkipTimer();
+      if (!window.location.pathname.startsWith('/shorts/')) {
+        this.shortsSkipper.resetSession();
+      }
       this.fetcher.clearQueue();
       this.replacements.resetRoute();
       this.transientFailedVideoIds.clear();
@@ -378,6 +389,7 @@ export class YouTubeFilterController {
     }
 
     if (videoChanged) {
+      this.clearShortsSkipTimer();
       this.allowedOnceVideoId = null;
       this.currentChannelId = null;
       this.currentVideoTopicKey = null;
@@ -539,6 +551,13 @@ export class YouTubeFilterController {
     }, ACTIVE_VIDEO_FAIL_CLOSED_MS);
   }
 
+  private clearShortsSkipTimer(): void {
+    if (this.shortsSkipTimer !== null) {
+      window.clearTimeout(this.shortsSkipTimer);
+      this.shortsSkipTimer = null;
+    }
+  }
+
   private clearActiveTimers(): void {
     if (this.fallbackFetchTimer !== null) {
       window.clearTimeout(this.fallbackFetchTimer);
@@ -569,6 +588,7 @@ export class YouTubeFilterController {
 
   private applyActiveVideoPolicy(videoId: string, classification: ClassificationResult): void {
     if (this.allowedOnceVideoId === videoId) {
+      this.clearShortsSkipTimer();
       clearPlayerVeil(document);
       return;
     }
@@ -580,6 +600,10 @@ export class YouTubeFilterController {
     );
 
     if (decision.action === 'show') {
+      this.clearShortsSkipTimer();
+      if (window.location.pathname.startsWith('/shorts/')) {
+        this.shortsSkipper.recordEnglishShown();
+      }
       clearPlayerVeil(document);
       if (classification.language === 'english') {
         this.maybeForceOriginalEnglishAudio(videoId, classification);
@@ -588,26 +612,61 @@ export class YouTubeFilterController {
     }
 
     const container = findPlayerContainer(document, window.location.pathname);
-    if (!container) {
-      return;
+    const renderVeil = (extraNote: string | null = null): void => {
+      const targetContainer = findPlayerContainer(document, window.location.pathname) ?? container;
+      if (!targetContainer) {
+        return;
+      }
+      renderPlayerVeil(document, targetContainer, videoId, classification, {
+        channelId: this.currentChannelId,
+        extraNote,
+        onAllowOnce: (allowedId) => {
+          this.allowedOnceVideoId = allowedId;
+          clearPlayerVeil(document);
+        },
+        onHideChannel: (channelId) => {
+          void this.store.addBlockedChannels([channelId]).then((updated) => {
+            this.policy = updated;
+            this.refreshCompiledPolicy();
+            this.cancelQueuedForKnownChannels();
+            this.scanCardsNow();
+          });
+        },
+      });
+      pauseVideosInside(targetContainer);
+    };
+
+    let extraNote: string | null = null;
+    if (window.location.pathname.startsWith('/shorts/') && this.policy.autoSkipNonEnglishShorts) {
+      if (this.shortsSkipTimer !== null) {
+        if (container) {
+          pauseVideosInside(container);
+        }
+        return;
+      }
+      const skip = this.shortsSkipper.decideSkip(videoId);
+      if (skip.shouldSkip) {
+        if (container) {
+          pauseVideosInside(container);
+        }
+        clearPlayerVeil(document);
+        this.shortsSkipTimer = window.setTimeout(() => {
+          this.shortsSkipTimer = null;
+          if (this.currentVideoId !== videoId || !window.location.pathname.startsWith('/shorts/')) {
+            return;
+          }
+          if (!triggerNextShortNavigation(document)) {
+            renderVeil();
+          }
+        }, 180);
+        return;
+      }
+      if (skip.pausedByLimit) {
+        extraNote = 'Auto-skip paused after 5 consecutive non-English Shorts.';
+      }
     }
 
-    renderPlayerVeil(document, container, videoId, classification, {
-      channelId: this.currentChannelId,
-      onAllowOnce: (allowedId) => {
-        this.allowedOnceVideoId = allowedId;
-        clearPlayerVeil(document);
-      },
-      onHideChannel: (channelId) => {
-        void this.store.addBlockedChannels([channelId]).then((updated) => {
-          this.policy = updated;
-          this.refreshCompiledPolicy();
-          this.cancelQueuedForKnownChannels();
-          this.scanCardsNow();
-        });
-      },
-    });
-    pauseVideosInside(container);
+    renderVeil(extraNote);
   }
 
   private enqueueCardLookup(videoId: string, cardChannelKeys: readonly string[]): boolean {
@@ -752,6 +811,7 @@ export class YouTubeFilterController {
 
     if (nextCandidate) {
       this.mountedReplacementIds.add(nextCandidate.videoId);
+      void this.store.markReplacementsShown([nextCandidate.videoId]);
     }
     swapSingleReplacementCard(
       document,
@@ -784,11 +844,25 @@ export class YouTubeFilterController {
     for (const ev of evaluations) {
       existingVideoIds.add(ev.card.videoId);
       if (
-        ev.topicKey &&
         ev.decision?.action === 'hide' &&
-        (ev.language === 'portuguese' || ev.language === 'other')
+        (ev.language === 'portuguese' ||
+          ev.language === 'other' ||
+          ev.decision.reason === 'blocked_channel')
       ) {
-        blockedTopicCounts.set(ev.topicKey, (blockedTopicCounts.get(ev.topicKey) ?? 0) + 1);
+        const topicKey =
+          ev.topicKey ??
+          (ev.card.titleText
+            ? (extractEnglishTopicBucket({ title: ev.card.titleText })?.key ?? null)
+            : null);
+        if (topicKey) {
+          blockedTopicCounts.set(topicKey, (blockedTopicCounts.get(topicKey) ?? 0) + 1);
+        }
+      }
+    }
+
+    if (blockedTopicCounts.size === 0 && hideIndices.length > 0) {
+      for (const recentKey of this.store.getRecentTopicKeys(2)) {
+        blockedTopicCounts.set(recentKey, 1);
       }
     }
 
@@ -845,13 +919,16 @@ export class YouTubeFilterController {
       }
 
       if (toMount.length > 0) {
-        mountLockedInlineReplacements(
+        const mountedCount = mountLockedInlineReplacements(
           document,
           this.currentSurface,
           toMount,
           this.handleDismissReplacement,
           this.handleNavigateReplacement,
         );
+        if (mountedCount > 0) {
+          void this.store.markReplacementsShown(toMount.map((item) => item.videoId));
+        }
       }
 
       this.recordHomeMetrics(evaluations, revealIndices);
