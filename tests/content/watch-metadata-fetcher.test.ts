@@ -38,7 +38,7 @@ describe('WatchMetadataFetcher', () => {
     ]);
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe('https://www.youtube.com/watch?v=d56mG7DezGs');
+    expect(calls[0]?.url).toBe('https://www.youtube.com/watch?v=d56mG7DezGs&hl=en');
     expect(calls[0]?.init.credentials).toBe('omit');
     expect(r1?.videoId).toBe('d56mG7DezGs');
     expect(r2).toEqual(r1);

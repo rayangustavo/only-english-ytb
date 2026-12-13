@@ -112,6 +112,26 @@ describe('extractPlayerResponseFromWatchHtml', () => {
     });
   });
 
+  it('extracts up to 25 creator keywords and standardized category from raw playerResponse', () => {
+    const raw = {
+      videoDetails: {
+        videoId: 'd56mG7DezGs',
+        channelId: 'UCWv7vMbMWH4-V0ZXdmDpPBA',
+        title: 'Test Title',
+        keywords: Array.from({ length: 30 }, (_, i) => `tag_${i}`),
+      },
+      microformat: {
+        playerMicroformatRenderer: {
+          category: 'Science & Technology',
+        },
+      },
+    };
+    const dto = toPlayerMetadataDTOFromRaw(raw, 'd56mG7DezGs');
+    expect(dto?.keywords).toHaveLength(25);
+    expect(dto?.keywords?.[24]).toBe('tag_24');
+    expect(dto?.category).toBe('Science & Technology');
+  });
+
   it('returns null when videoId mismatches or ytInitialPlayerResponse is missing', () => {
     const html = `<html><script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"aaaaaaaaaaa"}};</script></html>`;
     expect(extractPlayerResponseFromWatchHtml(html, 'bbbbbbbbbbb')).toBeNull();

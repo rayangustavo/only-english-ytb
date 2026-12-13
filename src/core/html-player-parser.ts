@@ -54,7 +54,7 @@ export function toPlayerMetadataDTOFromRaw(
       if (typeof kw === 'string' && kw.trim().length > 0) {
         keywords.push(kw.trim().slice(0, 48));
       }
-      if (keywords.length >= 12) {
+      if (keywords.length >= 25) {
         break;
       }
     }

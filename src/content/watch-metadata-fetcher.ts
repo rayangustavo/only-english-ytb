@@ -157,7 +157,7 @@ export class WatchMetadataFetcher {
     }
 
     try {
-      const url = `${YOUTUBE_ORIGIN}/watch?v=${item.videoId}`;
+      const url = `${YOUTUBE_ORIGIN}/watch?v=${item.videoId}&hl=en`;
       const init: RequestInit = {
         method: 'GET',
         credentials: 'omit',
