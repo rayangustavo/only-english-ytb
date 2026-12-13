@@ -1,11 +1,18 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { hasRelevantCardMutations } from '../../src/content/dom-cards';
 import {
   REPLACEMENT_ATTR,
   clearInlineReplacements,
   createInlineReplacementCard,
-  syncInlineReplacements,
+  mountLockedInlineReplacements,
+  swapSingleReplacementCard,
 } from '../../src/content/inline-cards';
+import {
+  SKELETON_ATTR,
+  hideSurfaceSkeleton,
+  showSurfaceSkeleton,
+} from '../../src/content/skeletons';
 import type { ReplacementVideoCandidate } from '../../src/core/types';
 
 function makeCandidate(videoId: string, title: string): ReplacementVideoCandidate {
@@ -22,36 +29,37 @@ function makeCandidate(videoId: string, title: string): ReplacementVideoCandidat
   };
 }
 
-describe('inline replacement cards', () => {
+describe('inline replacement cards and skeletons', () => {
   beforeEach(() => {
     document.body.replaceChildren();
   });
 
-  it('builds a native-styled card with hover dismiss button and invokes onDismiss on click', () => {
+  it('builds grid and sidebar cards with hover dismiss button and invokes onDismiss with element', () => {
     const onDismiss = vi.fn();
-    const card = createInlineReplacementCard(
+    const gridCard = createInlineReplacementCard(
       document,
       makeCandidate('d56mG7DezGs', 'TypeScript Deep Dive'),
       onDismiss,
+      'grid',
     );
-    expect(card).not.toBeNull();
-    expect(card?.getAttribute(REPLACEMENT_ATTR)).toBe('true');
-    expect(card?.querySelector<HTMLImageElement>('.oey-inline-card__thumb')?.src).toBe(
-      'https://i.ytimg.com/vi/d56mG7DezGs/hqdefault.jpg',
-    );
-    expect(card?.querySelector('.oey-inline-card__title')?.textContent).toBe(
-      'TypeScript Deep Dive',
-    );
+    expect(gridCard?.getAttribute(REPLACEMENT_ATTR)).toBe('true');
+    expect(gridCard?.querySelector('.oey-inline-card__avatar')).not.toBeNull();
 
-    document.body.appendChild(card!);
-    const dismissBtn = card?.querySelector<HTMLButtonElement>('.oey-inline-card__dismiss');
-    expect(dismissBtn?.textContent).toBe('×');
-    dismissBtn?.click();
-    expect(onDismiss).toHaveBeenCalledWith('d56mG7DezGs');
-    expect(document.querySelector(`[${REPLACEMENT_ATTR}="true"]`)).toBeNull();
+    const sidebarCard = createInlineReplacementCard(
+      document,
+      makeCandidate('JQ9DVTD6fGw', 'Sidebar Video'),
+      onDismiss,
+      'sidebar',
+    );
+    expect(sidebarCard?.classList.contains('oey-inline-card--sidebar')).toBe(true);
+    expect(sidebarCard?.querySelector('.oey-inline-card__avatar')).toBeNull();
+
+    document.body.appendChild(gridCard!);
+    gridCard?.querySelector<HTMLButtonElement>('.oey-inline-card__dismiss')?.click();
+    expect(onDismiss).toHaveBeenCalledWith('d56mG7DezGs', gridCard);
   });
 
-  it('interleaves replacements among visible native cards before continuation item and clears when paused', () => {
+  it('mounts locked replacements once without re-shuffling and swaps dismissed card strictly in-place', () => {
     const browse = document.createElement('ytd-browse');
     browse.setAttribute('page-subtype', 'home');
     const grid = document.createElement('ytd-rich-grid-renderer');
@@ -69,25 +77,81 @@ describe('inline replacement cards', () => {
     browse.appendChild(grid);
     document.body.appendChild(browse);
 
-    const candidates = [
-      makeCandidate('aaaaaaaaaaa', 'Football Tactics'),
-      makeCandidate('bbbbbbbbbbb', 'Science Documentary'),
-    ];
     const onDismiss = vi.fn();
+    const mountedCount = mountLockedInlineReplacements(
+      document,
+      'home',
+      [
+        makeCandidate('aaaaaaaaaaa', 'Soccer Tactics'),
+        makeCandidate('bbbbbbbbbbb', 'Science Documentary'),
+      ],
+      onDismiss,
+    );
+    expect(mountedCount).toBe(2);
 
-    syncInlineReplacements(document, candidates, false, onDismiss);
-    const children = Array.from(contents.children);
-    expect(children[0]).toBe(n1);
-    expect(children[1]?.getAttribute(REPLACEMENT_ATTR)).toBe('true');
-    expect(children[2]).toBe(n2);
-    expect(children[3]?.getAttribute(REPLACEMENT_ATTR)).toBe('true');
-    expect(children[4]).toBe(cont);
+    // Calling mountLockedInlineReplacements again is a no-op (never teleports/reshuffles).
+    const secondMount = mountLockedInlineReplacements(
+      document,
+      'home',
+      [makeCandidate('ccccccccccc', 'Should Not Overwrite')],
+      onDismiss,
+    );
+    expect(secondMount).toBe(0);
 
-    // Pausing clears all synthetic cards cleanly.
-    syncInlineReplacements(document, candidates, true, onDismiss);
-    expect(contents.querySelectorAll(`[${REPLACEMENT_ATTR}="true"]`)).toHaveLength(0);
+    const firstReplacement = contents.children[1] as HTMLElement;
+    expect(firstReplacement.dataset.oeyVideoId).toBe('aaaaaaaaaaa');
+
+    // In-place swap replaces ONLY index 1 without touching n1, n2, or index 3.
+    const swapped = swapSingleReplacementCard(
+      document,
+      firstReplacement,
+      makeCandidate('ddddddddddd', 'Replacement In Place'),
+      onDismiss,
+    );
+    expect(swapped?.dataset.oeyVideoId).toBe('ddddddddddd');
+    expect(contents.children[0]).toBe(n1);
+    expect(contents.children[1]).toBe(swapped);
+    expect(contents.children[2]).toBe(n2);
+    expect((contents.children[3] as HTMLElement).dataset.oeyVideoId).toBe('bbbbbbbbbbb');
+    expect(contents.children[4]).toBe(cont);
 
     clearInlineReplacements(document);
     expect(contents.children).toHaveLength(3);
+  });
+
+  it('mounts compact horizontal replacement cards and skeletons inside Watch right sidebar (#related)', () => {
+    const related = document.createElement('div');
+    related.id = 'related';
+    const items = document.createElement('div');
+    items.id = 'items';
+    const nativeRel = document.createElement('yt-lockup-view-model');
+    nativeRel.dataset.oeyVisible = 'true';
+    items.appendChild(nativeRel);
+    related.appendChild(items);
+    document.body.appendChild(related);
+
+    const skeleton = showSurfaceSkeleton(document, 'watch_sidebar');
+    expect(skeleton?.getAttribute(SKELETON_ATTR)).toBe('true');
+    expect(skeleton?.classList.contains('oey-skeleton--sidebar')).toBe(true);
+
+    // MutationObserver filter ignores our own skeleton elements.
+    expect(
+      hasRelevantCardMutations([
+        { target: items, addedNodes: [skeleton!] } as unknown as MutationRecord,
+      ]),
+    ).toBe(false);
+
+    hideSurfaceSkeleton(document);
+    expect(document.querySelector(`[${SKELETON_ATTR}="true"]`)).toBeNull();
+
+    const mounted = mountLockedInlineReplacements(
+      document,
+      'watch_sidebar',
+      [makeCandidate('eeeeeeeeeee', 'Related English Video')],
+      vi.fn(),
+    );
+    expect(mounted).toBe(1);
+    const card = items.querySelector<HTMLElement>(`[${REPLACEMENT_ATTR}="true"]`);
+    expect(card?.classList.contains('oey-inline-card--sidebar')).toBe(true);
   });
 });

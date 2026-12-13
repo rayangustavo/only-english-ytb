@@ -27,11 +27,144 @@ html:not(.oey-paused) ytd-rich-item-renderer[data-oey-visible="true"] ytm-shorts
 
 html:not(.oey-paused) [data-oey-visible="true"],
 html:not(.oey-paused) [data-oey-replacement="true"] {
-  animation: oey-reveal 150ms ease-out;
+  animation: oey-reveal 180ms ease-out;
 }
 
 .oey-hidden {
   display: none !important;
+}
+
+/* Native shimmer skeletons shown while staging the initial batch (>120ms) */
+@keyframes oey-shimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+
+.oey-shimmer {
+  background: var(--yt-spec-10-percent-layer, rgba(128, 128, 128, 0.18));
+  animation: oey-shimmer 1.3s ease-in-out infinite;
+}
+
+.oey-skeleton {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 0 0 100%;
+  grid-column: 1 / -1;
+}
+
+.oey-skeleton--grid {
+  display: grid;
+  grid-template-columns: repeat(var(--ytd-rich-grid-items-per-row, 3), minmax(0, 1fr));
+  gap: 32px 16px;
+  padding: 0 8px 24px;
+}
+
+.oey-skeleton-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.oey-skeleton-card__thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
+.oey-skeleton-card__details {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.oey-skeleton-card__avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.oey-skeleton-card__lines {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.oey-skeleton-card__line {
+  height: 14px;
+  border-radius: 4px;
+}
+
+.oey-skeleton-card__line--wide {
+  width: 90%;
+}
+
+.oey-skeleton-card__line--medium {
+  width: 68%;
+}
+
+.oey-skeleton-card__line--short {
+  width: 48%;
+  height: 12px;
+}
+
+.oey-skeleton--list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.oey-skeleton--sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.oey-skeleton-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.oey-skeleton-row__thumb {
+  flex: 0 0 360px;
+  width: 360px;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
+.oey-skeleton-row__lines {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.oey-skeleton-row--sidebar {
+  gap: 8px;
+}
+
+.oey-skeleton-row--sidebar .oey-skeleton-row__thumb {
+  flex: 0 0 168px;
+  width: 168px;
+  height: 94px;
+  border-radius: 8px;
+}
+
+.oey-skeleton-row--sidebar .oey-skeleton-row__lines {
+  gap: 6px;
+  padding-top: 2px;
 }
 
 /* Native-matched inline replacement card inside ytd-rich-grid-renderer #contents */
@@ -47,6 +180,12 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
   box-sizing: border-box;
   font-family: Roboto, Arial, sans-serif;
   vertical-align: top;
+}
+
+.oey-inline-card--grid-cell {
+  width: 100%;
+  margin-left: 0;
+  margin-right: 0;
 }
 
 .oey-inline-card__thumb-wrap {
@@ -181,6 +320,55 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
 
 .oey-inline-card__channel:hover {
   color: var(--yt-spec-text-primary, #f1f1f1);
+}
+
+/* Compact horizontal variant for Watch right sidebar (#related) */
+.oey-inline-card--sidebar {
+  width: 100%;
+  margin: 0 0 8px 0;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.oey-inline-card--sidebar .oey-inline-card__thumb-wrap {
+  flex: 0 0 168px;
+  width: 168px;
+  height: 94px;
+  border-radius: 8px;
+}
+
+.oey-inline-card--sidebar .oey-inline-card__duration {
+  right: 4px;
+  bottom: 4px;
+  font-size: 11px;
+  padding: 2px 4px;
+}
+
+.oey-inline-card--sidebar .oey-inline-card__dismiss {
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  font-size: 14px;
+}
+
+.oey-inline-card--sidebar .oey-inline-card__details {
+  margin-top: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.oey-inline-card--sidebar .oey-inline-card__title {
+  font-size: 14px;
+  line-height: 20px;
+  margin-bottom: 4px;
+}
+
+.oey-inline-card--sidebar .oey-inline-card__channel,
+.oey-inline-card--sidebar .oey-inline-card__stats {
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .oey-veil-host {

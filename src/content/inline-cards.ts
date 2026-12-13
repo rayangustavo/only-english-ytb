@@ -1,7 +1,11 @@
+import type { SurfaceKind } from '../core/surface-stage';
 import type { ReplacementVideoCandidate } from '../core/types';
 import { VIDEO_ID_REGEX } from './protocol';
+import { findSurfaceContainer } from './skeletons';
 
 export const REPLACEMENT_ATTR = 'data-oey-replacement';
+
+export type InlineCardVariant = 'grid' | 'sidebar';
 
 const THUMBNAIL_CDN_BASE = 'https://i.ytimg.com/vi';
 
@@ -13,26 +17,45 @@ export function clearInlineReplacements(doc: Document): void {
 }
 
 export function findHomepageGridContents(doc: Document): HTMLElement | null {
-  return (
-    doc.querySelector<HTMLElement>(
-      'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer #contents',
-    ) ?? doc.querySelector<HTMLElement>('ytd-rich-grid-renderer #contents')
-  );
+  return findSurfaceContainer(doc, 'home');
+}
+
+function isCssGridContainer(container: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false;
+  }
+  try {
+    const display = window.getComputedStyle(container).display;
+    return display === 'grid' || display === 'inline-grid';
+  } catch {
+    return false;
+  }
 }
 
 export function createInlineReplacementCard(
   doc: Document,
   candidate: ReplacementVideoCandidate,
-  onDismiss: (videoId: string) => void,
+  onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+  variant: InlineCardVariant = 'grid',
+  isCssGridCell = false,
 ): HTMLElement | null {
   if (!VIDEO_ID_REGEX.test(candidate.videoId)) {
     return null;
   }
 
   const card = doc.createElement('div');
-  card.className = 'oey-inline-card';
+  card.className =
+    variant === 'sidebar'
+      ? 'oey-inline-card oey-inline-card--sidebar'
+      : isCssGridCell
+        ? 'oey-inline-card oey-inline-card--grid-cell'
+        : 'oey-inline-card';
   card.setAttribute(REPLACEMENT_ATTR, 'true');
   card.dataset.oeyVideoId = candidate.videoId;
+  card.dataset.oeyVariant = variant;
+  if (isCssGridCell) {
+    card.dataset.oeyGridCell = 'true';
+  }
 
   const watchHref = `/watch?v=${candidate.videoId}`;
 
@@ -68,8 +91,7 @@ export function createInlineReplacementCard(
   dismissBtn.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    card.remove();
-    onDismiss(candidate.videoId);
+    onDismiss(candidate.videoId, card);
   });
 
   thumbWrap.appendChild(thumbLink);
@@ -78,26 +100,29 @@ export function createInlineReplacementCard(
   const details = doc.createElement('div');
   details.className = 'oey-inline-card__details';
 
-  const avatarSlot = doc.createElement(candidate.channelUrl ? 'a' : 'div');
-  avatarSlot.className = 'oey-inline-card__avatar-link';
-  if (candidate.channelUrl && avatarSlot instanceof HTMLAnchorElement) {
-    avatarSlot.href = candidate.channelUrl;
-    avatarSlot.setAttribute('aria-label', candidate.channelName);
-  }
+  if (variant === 'grid') {
+    const avatarSlot = doc.createElement(candidate.channelUrl ? 'a' : 'div');
+    avatarSlot.className = 'oey-inline-card__avatar-link';
+    if (candidate.channelUrl && avatarSlot instanceof HTMLAnchorElement) {
+      avatarSlot.href = candidate.channelUrl;
+      avatarSlot.setAttribute('aria-label', candidate.channelName);
+    }
 
-  if (candidate.avatarUrl) {
-    const avatarImg = doc.createElement('img');
-    avatarImg.className = 'oey-inline-card__avatar';
-    avatarImg.src = candidate.avatarUrl;
-    avatarImg.alt = '';
-    avatarImg.loading = 'lazy';
-    avatarImg.decoding = 'async';
-    avatarSlot.appendChild(avatarImg);
-  } else {
-    const fallback = doc.createElement('span');
-    fallback.className = 'oey-inline-card__avatar oey-inline-card__avatar--fallback';
-    fallback.textContent = candidate.channelName.slice(0, 1).toUpperCase();
-    avatarSlot.appendChild(fallback);
+    if (candidate.avatarUrl) {
+      const avatarImg = doc.createElement('img');
+      avatarImg.className = 'oey-inline-card__avatar';
+      avatarImg.src = candidate.avatarUrl;
+      avatarImg.alt = '';
+      avatarImg.loading = 'lazy';
+      avatarImg.decoding = 'async';
+      avatarSlot.appendChild(avatarImg);
+    } else {
+      const fallback = doc.createElement('span');
+      fallback.className = 'oey-inline-card__avatar oey-inline-card__avatar--fallback';
+      fallback.textContent = candidate.channelName.slice(0, 1).toUpperCase();
+      avatarSlot.appendChild(fallback);
+    }
+    details.appendChild(avatarSlot);
   }
 
   const meta = doc.createElement('div');
@@ -129,7 +154,6 @@ export function createInlineReplacementCard(
     meta.appendChild(stats);
   }
 
-  details.appendChild(avatarSlot);
   details.appendChild(meta);
 
   card.appendChild(thumbWrap);
@@ -137,59 +161,61 @@ export function createInlineReplacementCard(
   return card;
 }
 
-export function syncInlineReplacements(
+export function mountLockedInlineReplacements(
   doc: Document,
+  surface: SurfaceKind,
   candidates: readonly ReplacementVideoCandidate[],
-  pausedOnPage: boolean,
-  onDismiss: (videoId: string) => void,
-): void {
-  if (pausedOnPage || candidates.length === 0) {
-    clearInlineReplacements(doc);
-    return;
+  onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+): number {
+  if (candidates.length === 0) {
+    return 0;
+  }
+  if (surface !== 'home' && surface !== 'watch_sidebar') {
+    return 0;
   }
 
-  const gridContents = findHomepageGridContents(doc);
-  if (!gridContents) {
-    return;
+  const container = findSurfaceContainer(doc, surface);
+  if (!container) {
+    return 0;
   }
 
-  const existingNodes = Array.from(
-    gridContents.querySelectorAll<HTMLElement>(`[${REPLACEMENT_ATTR}="true"]`),
-  );
-  const existingIds = existingNodes.map((n) => n.dataset.oeyVideoId ?? '');
-  const nextIds = candidates.map((c) => c.videoId);
-  if (
-    existingIds.length === nextIds.length &&
-    existingIds.every((id, idx) => id === nextIds[idx])
-  ) {
-    return;
+  // Never tear down or re-shuffle already-mounted replacement cards.
+  if (container.querySelector(`[${REPLACEMENT_ATTR}="true"]`) !== null) {
+    return 0;
   }
 
-  clearInlineReplacements(doc);
+  const variant: InlineCardVariant = surface === 'watch_sidebar' ? 'sidebar' : 'grid';
+  const gridCell = variant === 'grid' && isCssGridContainer(container);
 
   const visibleNativeCards: HTMLElement[] = [];
   let continuation: HTMLElement | null = null;
-  for (let i = 0; i < gridContents.children.length; i++) {
-    const child = gridContents.children[i];
+  for (let i = 0; i < container.children.length; i++) {
+    const child = container.children[i];
     if (!(child instanceof HTMLElement)) {
       continue;
     }
     const tag = child.tagName.toLowerCase();
-    if (tag === 'ytd-rich-item-renderer' && child.dataset.oeyVisible === 'true') {
+    const isNativeCard =
+      surface === 'home'
+        ? tag === 'ytd-rich-item-renderer' && child.dataset.oeyVisible === 'true'
+        : (tag === 'yt-lockup-view-model' || tag === 'ytd-compact-video-renderer') &&
+          child.dataset.oeyVisible === 'true';
+    if (isNativeCard) {
       visibleNativeCards.push(child);
     } else if (continuation === null && tag === 'ytd-continuation-item-renderer') {
       continuation = child;
     }
   }
 
-  // Interleave replacement cards smoothly among visible native English cards.
-  const step = visibleNativeCards.length > 0
-    ? Math.max(1, Math.floor(visibleNativeCards.length / Math.max(1, candidates.length)))
-    : 0;
+  const step =
+    visibleNativeCards.length > 0
+      ? Math.max(1, Math.floor(visibleNativeCards.length / Math.max(1, candidates.length)))
+      : 0;
 
+  let mounted = 0;
   let nativeCursor = 0;
   for (const candidate of candidates) {
-    const cardEl = createInlineReplacementCard(doc, candidate, onDismiss);
+    const cardEl = createInlineReplacementCard(doc, candidate, onDismiss, variant, gridCell);
     if (!cardEl) {
       continue;
     }
@@ -197,16 +223,50 @@ export function syncInlineReplacements(
     if (step > 0 && nativeCursor < visibleNativeCards.length) {
       const anchor = visibleNativeCards[nativeCursor];
       nativeCursor += step;
-      if (anchor && anchor.parentElement === gridContents) {
+      if (anchor && anchor.parentElement === container) {
         anchor.insertAdjacentElement('afterend', cardEl);
+        mounted += 1;
         continue;
       }
     }
 
-    if (continuation && continuation.parentElement === gridContents) {
-      gridContents.insertBefore(cardEl, continuation);
+    if (continuation && continuation.parentElement === container) {
+      container.insertBefore(cardEl, continuation);
     } else {
-      gridContents.appendChild(cardEl);
+      container.appendChild(cardEl);
     }
+    mounted += 1;
   }
+
+  return mounted;
+}
+
+export function swapSingleReplacementCard(
+  doc: Document,
+  oldCardEl: HTMLElement,
+  nextCandidate: ReplacementVideoCandidate | null,
+  onDismiss: (videoId: string, cardEl: HTMLElement) => void,
+): HTMLElement | null {
+  if (!nextCandidate) {
+    oldCardEl.remove();
+    return null;
+  }
+
+  const variant: InlineCardVariant =
+    oldCardEl.dataset.oeyVariant === 'sidebar' ? 'sidebar' : 'grid';
+  const gridCell = oldCardEl.dataset.oeyGridCell === 'true';
+  const replacement = createInlineReplacementCard(
+    doc,
+    nextCandidate,
+    onDismiss,
+    variant,
+    gridCell,
+  );
+  if (!replacement) {
+    oldCardEl.remove();
+    return null;
+  }
+
+  oldCardEl.replaceWith(replacement);
+  return replacement;
 }

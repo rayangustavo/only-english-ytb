@@ -6,8 +6,24 @@ import {
   evaluateCompiledFilterDecision,
   matchesChannelSet,
 } from '../core/filter';
+import {
+  type StagedCardInput,
+  type SurfaceKind,
+  type SurfaceStageState,
+  createInitialStageState,
+  detectSurfaceKind,
+  evaluateSurfaceStage,
+  getInitialWindowSize,
+  supportsInlineReplacements,
+} from '../core/surface-stage';
 import { extractEnglishTopicBucket } from '../core/topic-extractor';
-import type { ClassificationResult, FilterPolicy, PlayerMetadataDTO } from '../core/types';
+import type {
+  ClassificationResult,
+  FilterDecision,
+  FilterPolicy,
+  PlayerMetadataDTO,
+  ReplacementVideoCandidate,
+} from '../core/types';
 import { LocalStore } from '../storage/local-store';
 import {
   applyCardDecision,
@@ -20,8 +36,12 @@ import {
   updateEmptyShelves,
   updateStatusPill,
 } from './dom-actions';
-import { findVideoCards, hasRelevantCardMutations } from './dom-cards';
-import { clearInlineReplacements, syncInlineReplacements } from './inline-cards';
+import { type DomVideoCard, findVideoCards, hasRelevantCardMutations } from './dom-cards';
+import {
+  clearInlineReplacements,
+  mountLockedInlineReplacements,
+  swapSingleReplacementCard,
+} from './inline-cards';
 import {
   type FeedPrefetchItem,
   MSG_REQUEST_METADATA,
@@ -31,21 +51,27 @@ import {
   validatePlayerMetadataMessage,
 } from './protocol';
 import { ReplacementEngine } from './replacement-engine';
+import { hideSurfaceSkeleton, showSurfaceSkeleton } from './skeletons';
 import { WatchMetadataFetcher } from './watch-metadata-fetcher';
 
 const ACTIVE_VIDEO_FALLBACK_FETCH_MS = 1400;
 const ACTIVE_VIDEO_FAIL_CLOSED_MS = 3000;
-const REPLACEMENT_DEBOUNCE_MS = 350;
+const SKELETON_SHOW_DELAY_MS = 120;
+const STAGE_MAX_WAIT_MS = 2200;
+const REPLACEMENT_COMMIT_CAP_MS = 1200;
+const REPLACEMENT_TIMEOUT_CAP_MS = 350;
 const MAX_LOOKAHEAD_BATCH = 24;
 const INITIAL_ROUTE_LOOKUP_BUDGET = 40;
 const SCROLL_BUDGET_INCREMENT = 24;
 const MAX_ROUTE_LOOKUP_BUDGET = 240;
 const SCROLL_GRANT_THRESHOLD_PX = 250;
 
-interface AppliedCardRecord {
-  videoId: string;
-  policyVersion: number;
+interface CardEvaluation {
+  card: DomVideoCard;
   resolved: boolean;
+  decision: FilterDecision | null;
+  topicKey: string | null;
+  language: ClassificationResult['language'] | null;
 }
 
 export class YouTubeFilterController {
@@ -59,11 +85,13 @@ export class YouTubeFilterController {
   };
   private compiledPolicy: CompiledFilterPolicy = compileFilterPolicy(this.policy);
   private policyVersion = 1;
-  private lastShelfPolicyVersion = 0;
+  private lastAppliedPolicyVersion = 1;
   private pausedOnPage = false;
   private currentUrl = '';
+  private currentSurface: SurfaceKind = 'other';
   private currentVideoId: string | null = null;
   private currentChannelId: string | null = null;
+  private currentVideoTopicKey: string | null = null;
   private allowedOnceVideoId: string | null = null;
   private activeMetadataResolvedFor: string | null = null;
   private activeClassification: ClassificationResult | null = null;
@@ -72,10 +100,17 @@ export class YouTubeFilterController {
   private routeLookupBudget = INITIAL_ROUTE_LOOKUP_BUDGET;
   private lastScrollGrantY = 0;
   private cardChannelHints = new Map<string, string[]>();
-  private appliedCards = new WeakMap<HTMLElement, AppliedCardRecord>();
+
+  private routeGeneration = 0;
+  private stageState: SurfaceStageState = createInitialStageState();
+  private stageTimedOut = false;
+  private stageCommitting = false;
+  private skeletonDelayTimer: number | null = null;
+  private stageMaxWaitTimer: number | null = null;
+  private replacementPool: ReplacementVideoCandidate[] = [];
+  private mountedReplacementIds = new Set<string>();
+
   private scanFrameId: number | null = null;
-  private replacementTimer: number | null = null;
-  private replacementGeneration = 0;
   private fallbackFetchTimer: number | null = null;
   private failClosedTimer: number | null = null;
   private observer: MutationObserver | null = null;
@@ -133,6 +168,55 @@ export class YouTubeFilterController {
     });
   }
 
+  private clearStageTimers(): void {
+    if (this.skeletonDelayTimer !== null) {
+      window.clearTimeout(this.skeletonDelayTimer);
+      this.skeletonDelayTimer = null;
+    }
+    if (this.stageMaxWaitTimer !== null) {
+      window.clearTimeout(this.stageMaxWaitTimer);
+      this.stageMaxWaitTimer = null;
+    }
+  }
+
+  private resetSurfaceStage(surface: SurfaceKind): void {
+    this.clearStageTimers();
+    this.routeGeneration += 1;
+    this.currentSurface = surface;
+    this.stageState = createInitialStageState();
+    this.stageTimedOut = false;
+    this.stageCommitting = false;
+    this.replacementPool = [];
+    this.mountedReplacementIds.clear();
+    hideSurfaceSkeleton(document);
+    clearInlineReplacements(document);
+
+    if (!this.compiledPolicy.enabled || surface === 'other') {
+      this.stageState.committed = true;
+      return;
+    }
+
+    const generation = this.routeGeneration;
+    this.skeletonDelayTimer = window.setTimeout(() => {
+      this.skeletonDelayTimer = null;
+      if (
+        generation === this.routeGeneration &&
+        !this.stageState.committed &&
+        this.compiledPolicy.enabled
+      ) {
+        showSurfaceSkeleton(document, this.currentSurface);
+      }
+    }, SKELETON_SHOW_DELAY_MS);
+
+    this.stageMaxWaitTimer = window.setTimeout(() => {
+      this.stageMaxWaitTimer = null;
+      if (generation === this.routeGeneration && !this.stageState.committed) {
+        this.stageTimedOut = true;
+        this.scheduleCardScan();
+      }
+    }, STAGE_MAX_WAIT_MS);
+  }
+
   private readonly handlePageFlush = (): void => {
     void this.store.flush();
   };
@@ -160,14 +244,14 @@ export class YouTubeFilterController {
   };
 
   private readonly handleHomepageChipClick = (event: Event): void => {
-    if (window.location.pathname !== '/') {
+    if (this.currentSurface !== 'home') {
       return;
     }
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('yt-chip-cloud-chip-renderer')) {
-      this.replacementGeneration += 1;
-      clearInlineReplacements(document);
-      this.scheduleReplacementSync();
+      this.replacements.resetRoute();
+      this.resetSurfaceStage('home');
+      this.scheduleCardScan();
     }
   };
 
@@ -175,7 +259,12 @@ export class YouTubeFilterController {
     this.pausedOnPage = !this.pausedOnPage;
     this.refreshCompiledPolicy();
     if (this.pausedOnPage) {
+      this.clearStageTimers();
+      hideSurfaceSkeleton(document);
       clearInlineReplacements(document);
+      this.stageState.committed = true;
+    } else {
+      this.resetSurfaceStage(detectSurfaceKind(window.location.pathname));
     }
     this.scanCardsNow();
   }
@@ -221,6 +310,7 @@ export class YouTubeFilterController {
     this.attachObserver();
     const nextUrl = window.location.href;
     const nextVideoId = this.getActiveVideoId();
+    const nextSurface = detectSurfaceKind(window.location.pathname);
     const routeChanged = nextUrl !== this.currentUrl;
     const videoChanged = nextVideoId !== this.currentVideoId;
 
@@ -230,20 +320,19 @@ export class YouTubeFilterController {
     if (routeChanged) {
       this.fetcher.clearQueue();
       this.replacements.resetRoute();
-      this.replacementGeneration += 1;
-      this.clearReplacementTimer();
-      clearInlineReplacements(document);
       this.transientFailedVideoIds.clear();
       this.routeRequestedVideoIds.clear();
       this.cardChannelHints.clear();
       this.routeLookupBudget = INITIAL_ROUTE_LOOKUP_BUDGET;
       this.lastScrollGrantY = window.scrollY;
       this.policyVersion += 1;
+      this.resetSurfaceStage(nextSurface);
     }
 
     if (videoChanged) {
       this.allowedOnceVideoId = null;
       this.currentChannelId = null;
+      this.currentVideoTopicKey = null;
       this.activeMetadataResolvedFor = null;
       this.activeClassification = null;
       this.clearActiveTimers();
@@ -255,6 +344,7 @@ export class YouTubeFilterController {
       const cached = this.store.getCachedClassification(nextVideoId);
       if (cached) {
         this.currentChannelId = cachedEntry?.channelId ?? null;
+        this.currentVideoTopicKey = cachedEntry?.topicKey ?? null;
         this.activeClassification = cached;
         this.applyActiveVideoPolicy(nextVideoId, cached);
       } else {
@@ -317,13 +407,14 @@ export class YouTubeFilterController {
 
     const classification = classifyPlayerMetadata(dto);
     const topicBucket = extractEnglishTopicBucket(dto);
+    this.currentVideoTopicKey = topicBucket?.key ?? null;
     this.activeClassification = classification;
     await this.store.setCachedClassification(
       dto.videoId,
       classification,
       Date.now(),
       dto.channelId,
-      topicBucket?.key ?? null,
+      this.currentVideoTopicKey,
     );
 
     if (dto.channelId && classification.isReliableAudioSignal) {
@@ -406,13 +497,6 @@ export class YouTubeFilterController {
     if (this.failClosedTimer !== null) {
       window.clearTimeout(this.failClosedTimer);
       this.failClosedTimer = null;
-    }
-  }
-
-  private clearReplacementTimer(): void {
-    if (this.replacementTimer !== null) {
-      window.clearTimeout(this.replacementTimer);
-      this.replacementTimer = null;
     }
   }
 
@@ -550,77 +634,168 @@ export class YouTubeFilterController {
     }
   };
 
-  private scheduleReplacementSync(delayMs = REPLACEMENT_DEBOUNCE_MS): void {
-    if (window.location.pathname !== '/' || !this.compiledPolicy.enabled) {
-      return;
-    }
-    this.clearReplacementTimer();
-    this.replacementTimer = window.setTimeout(() => {
-      this.replacementTimer = null;
-      void this.runHomepageReplacementSync();
-    }, delayMs);
-  }
+  private readonly handleDismissReplacement = (videoId: string, cardEl: HTMLElement): void => {
+    this.replacements.dismissVideo(videoId);
+    this.mountedReplacementIds.delete(videoId);
 
-  private async runHomepageReplacementSync(): Promise<void> {
-    if (window.location.pathname !== '/' || !this.compiledPolicy.enabled) {
-      clearInlineReplacements(document);
-      return;
+    // Swap strictly in-place so no other card on the page moves.
+    let nextCandidate: ReplacementVideoCandidate | null = null;
+    while (this.replacementPool.length > 0) {
+      const candidate = this.replacementPool.shift();
+      if (
+        candidate &&
+        !this.replacements.isDismissed(candidate.videoId) &&
+        !this.mountedReplacementIds.has(candidate.videoId)
+      ) {
+        nextCandidate = candidate;
+        break;
+      }
     }
 
-    const generation = this.replacementGeneration;
-    const cards = findVideoCards(document);
-    let nativeEnglishCount = 0;
+    if (nextCandidate) {
+      this.mountedReplacementIds.add(nextCandidate.videoId);
+    }
+    swapSingleReplacementCard(document, cardEl, nextCandidate, this.handleDismissReplacement);
+  };
+
+  private async commitStageWithReplacements(
+    generation: number,
+    evaluations: readonly CardEvaluation[],
+    revealIndices: readonly number[],
+    hideIndices: readonly number[],
+    nextFrontierIndex: number,
+  ): Promise<void> {
+    this.stageCommitting = true;
+    this.clearStageTimers();
+
     const blockedTopicCounts = new Map<string, number>();
     const existingVideoIds = new Set<string>();
+    if (this.currentVideoId) {
+      existingVideoIds.add(this.currentVideoId);
+    }
+    if (this.currentSurface === 'watch_sidebar' && this.currentVideoTopicKey) {
+      blockedTopicCounts.set(this.currentVideoTopicKey, 2);
+    }
 
-    for (const card of cards) {
-      existingVideoIds.add(card.videoId);
-      if (card.element.dataset.oeyVisible === 'true') {
-        nativeEnglishCount += 1;
-        continue;
-      }
-      const entry = this.store.getCachedEntry(card.videoId);
-      if (entry?.topicKey && (entry.language === 'portuguese' || entry.language === 'other')) {
-        blockedTopicCounts.set(entry.topicKey, (blockedTopicCounts.get(entry.topicKey) ?? 0) + 1);
+    for (const ev of evaluations) {
+      existingVideoIds.add(ev.card.videoId);
+      if (
+        ev.topicKey &&
+        ev.decision?.action === 'hide' &&
+        (ev.language === 'portuguese' || ev.language === 'other')
+      ) {
+        blockedTopicCounts.set(ev.topicKey, (blockedTopicCounts.get(ev.topicKey) ?? 0) + 1);
       }
     }
 
-    const replacements = await this.replacements.resolveReplacements({
-      nativeEnglishCount,
+    const capMs = this.stageTimedOut ? REPLACEMENT_TIMEOUT_CAP_MS : REPLACEMENT_COMMIT_CAP_MS;
+    const replacementPromise = this.replacements.resolveReplacements({
+      nativeEnglishCount: revealIndices.length,
       blockedTopicCounts,
       existingVideoIds,
       compiledPolicy: this.compiledPolicy,
     });
 
-    if (
-      generation !== this.replacementGeneration ||
-      window.location.pathname !== '/' ||
-      !this.compiledPolicy.enabled
-    ) {
+    const resolvedCandidates = await Promise.race<ReplacementVideoCandidate[]>([
+      replacementPromise,
+      new Promise<ReplacementVideoCandidate[]>((resolve) => {
+        window.setTimeout(() => resolve([]), capMs);
+      }),
+    ]);
+
+    if (generation !== this.routeGeneration || !this.compiledPolicy.enabled) {
+      this.stageCommitting = false;
       return;
     }
 
-    syncInlineReplacements(document, replacements, !this.compiledPolicy.enabled, (dismissedId) => {
-      this.replacements.dismissVideo(dismissedId);
-      this.scheduleReplacementSync(0);
-    });
+    const maxToMount = this.currentSurface === 'watch_sidebar' ? 6 : 8;
+    const toMount = resolvedCandidates.slice(0, maxToMount);
+    this.replacementPool = resolvedCandidates.slice(maxToMount);
+    for (const item of toMount) {
+      this.mountedReplacementIds.add(item.videoId);
+    }
+
+    // Atomic single-frame reveal: apply native cards, mount locked replacements, remove skeleton.
+    const commitInFrame = (): void => {
+      if (generation !== this.routeGeneration || !this.compiledPolicy.enabled) {
+        this.stageCommitting = false;
+        return;
+      }
+
+      for (const idx of revealIndices) {
+        const ev = evaluations[idx];
+        if (ev?.decision) {
+          applyCardDecision(ev.card.element, ev.card.videoId, ev.decision);
+        }
+      }
+      for (const idx of hideIndices) {
+        const ev = evaluations[idx];
+        if (ev) {
+          const decision = ev.decision ?? {
+            action: 'hide' as const,
+            reason: 'hidden_language' as const,
+            language: 'unknown' as const,
+          };
+          applyCardDecision(ev.card.element, ev.card.videoId, decision);
+        }
+      }
+
+      if (toMount.length > 0) {
+        mountLockedInlineReplacements(
+          document,
+          this.currentSurface,
+          toMount,
+          this.handleDismissReplacement,
+        );
+      }
+
+      hideSurfaceSkeleton(document);
+      updateEmptyShelves(document, false);
+      this.stageState.committed = true;
+      this.stageState.committedFrontierIndex = nextFrontierIndex;
+      this.stageCommitting = false;
+      this.lastAppliedPolicyVersion = this.policyVersion;
+    };
+
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(commitInFrame);
+    } else {
+      commitInFrame();
+    }
   }
 
   private scanCardsNow(): void {
     const compiled = this.compiledPolicy;
     const version = this.policyVersion;
+    const policyChangedSinceLastApply = version !== this.lastAppliedPolicyVersion;
     syncPausedRootClass(document, !compiled.enabled);
 
     const cards = findVideoCards(document);
-    let activeLookahead = this.fetcher.pendingCount();
-    let anyCardChanged = false;
 
-    for (const card of cards) {
-      const prev = this.appliedCards.get(card.element);
-      if (prev && prev.resolved && prev.videoId === card.videoId && prev.policyVersion === version) {
-        continue;
+    if (!compiled.enabled) {
+      this.clearStageTimers();
+      hideSurfaceSkeleton(document);
+      clearInlineReplacements(document);
+      for (const card of cards) {
+        applyCardDecision(card.element, card.videoId, {
+          action: 'show',
+          reason: 'filter_disabled',
+          language: 'unknown',
+        });
       }
+      updateEmptyShelves(document, true);
+      this.stageState.committed = true;
+      this.lastAppliedPolicyVersion = version;
+      this.refreshActiveAndPill(compiled);
+      return;
+    }
 
+    let activeLookahead = this.fetcher.pendingCount();
+    const evaluations: CardEvaluation[] = [];
+    const stagedInputs: StagedCardInput[] = [];
+
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i]!;
       if (card.channelKeys.length > 0) {
         this.cardChannelHints.set(card.videoId, card.channelKeys);
       }
@@ -636,8 +811,7 @@ export class YouTubeFilterController {
       const isLearnedEnglish =
         !isBlockedChannel && this.store.isLearnedEnglishChannel(allChannelKeys);
 
-      const resolvedByPolicyOrCache =
-        !compiled.enabled ||
+      let resolved =
         isAllowedChannel ||
         isBlockedChannel ||
         isLearnedEnglish ||
@@ -645,7 +819,10 @@ export class YouTubeFilterController {
         this.transientFailedVideoIds.has(card.videoId) ||
         this.fetcher.isCircuitOpen();
 
-      if (resolvedByPolicyOrCache) {
+      let decision: FilterDecision | null = null;
+      let language: ClassificationResult['language'] | null = null;
+
+      if (resolved) {
         const classification: ClassificationResult =
           cached ??
           (isLearnedEnglish
@@ -656,42 +833,141 @@ export class YouTubeFilterController {
                 isReliableAudioSignal: true,
               }
             : unknownClassification());
-        const decision = evaluateCompiledFilterDecision(classification, compiled, allChannelKeys);
-        applyCardDecision(card.element, card.videoId, decision);
-        this.appliedCards.set(card.element, {
-          videoId: card.videoId,
-          policyVersion: version,
-          resolved: true,
-        });
-        anyCardChanged = true;
-        continue;
-      }
-
-      if (!prev || prev.videoId !== card.videoId || prev.resolved) {
-        markCardUnresolved(card.element, card.videoId);
-        this.appliedCards.set(card.element, {
-          videoId: card.videoId,
-          policyVersion: version,
-          resolved: false,
-        });
-        anyCardChanged = true;
-      }
-
-      if (activeLookahead < MAX_LOOKAHEAD_BATCH) {
-        if (this.enqueueCardLookup(card.videoId, card.channelKeys)) {
-          activeLookahead += 1;
+        decision = evaluateCompiledFilterDecision(classification, compiled, allChannelKeys);
+        language = classification.language;
+      } else {
+        // Enqueue within lookahead budget; if budget is already exhausted, treat as resolved hide
+        // only when past the committed frontier so scrolling doesn't stall permanently.
+        if (activeLookahead < MAX_LOOKAHEAD_BATCH) {
+          if (this.enqueueCardLookup(card.videoId, card.channelKeys)) {
+            activeLookahead += 1;
+          }
+        }
+        const isQueuedOrInFlight = this.routeRequestedVideoIds.has(card.videoId);
+        if (!isQueuedOrInFlight && this.routeRequestedVideoIds.size >= this.routeLookupBudget) {
+          resolved = true;
+          decision = {
+            action: 'hide',
+            reason: 'hidden_language',
+            language: 'unknown',
+          };
+          language = 'unknown';
         }
       }
+
+      evaluations.push({
+        card,
+        resolved,
+        decision,
+        topicKey: cachedEntry?.topicKey ?? null,
+        language,
+      });
+      stagedInputs.push({
+        index: i,
+        videoId: card.videoId,
+        resolved,
+        decisionAction: decision?.action ?? null,
+      });
     }
 
-    if (anyCardChanged || this.lastShelfPolicyVersion !== version) {
-      updateEmptyShelves(document, !compiled.enabled);
-      this.lastShelfPolicyVersion = version;
-      if (window.location.pathname === '/' && compiled.enabled) {
-        this.scheduleReplacementSync();
+    // If user explicitly updated channel allow/block lists after commit, re-apply already-committed cards.
+    if (this.stageState.committed && policyChangedSinceLastApply) {
+      const limit = Math.min(this.stageState.committedFrontierIndex, evaluations.length);
+      for (let i = 0; i < limit; i++) {
+        const ev = evaluations[i];
+        if (ev?.resolved && ev.decision) {
+          applyCardDecision(ev.card.element, ev.card.videoId, ev.decision);
+        }
       }
+      this.lastAppliedPolicyVersion = version;
     }
 
+    const plan = evaluateSurfaceStage(
+      stagedInputs,
+      this.stageState,
+      getInitialWindowSize(this.currentSurface),
+      this.stageTimedOut,
+    );
+
+    if (!this.stageState.committed) {
+      if (this.stageCommitting) {
+        this.refreshActiveAndPill(compiled);
+        return;
+      }
+
+      if (!plan.shouldCommitNow) {
+        for (const ev of evaluations) {
+          if (!ev.resolved) {
+            markCardUnresolved(ev.card.element, ev.card.videoId);
+          }
+        }
+        this.refreshActiveAndPill(compiled);
+        return;
+      }
+
+      if (supportsInlineReplacements(this.currentSurface)) {
+        void this.commitStageWithReplacements(
+          this.routeGeneration,
+          evaluations,
+          plan.revealIndices,
+          plan.hideIndices,
+          plan.nextFrontierIndex,
+        );
+      } else {
+        this.clearStageTimers();
+        for (const idx of plan.revealIndices) {
+          const ev = evaluations[idx];
+          if (ev?.decision) {
+            applyCardDecision(ev.card.element, ev.card.videoId, ev.decision);
+          }
+        }
+        for (const idx of plan.hideIndices) {
+          const ev = evaluations[idx];
+          if (ev) {
+            applyCardDecision(
+              ev.card.element,
+              ev.card.videoId,
+              ev.decision ?? {
+                action: 'hide',
+                reason: 'hidden_language',
+                language: 'unknown',
+              },
+            );
+          }
+        }
+        hideSurfaceSkeleton(document);
+        updateEmptyShelves(document, false);
+        this.stageState.committed = true;
+        this.stageState.committedFrontierIndex = plan.nextFrontierIndex;
+        this.lastAppliedPolicyVersion = version;
+      }
+
+      this.refreshActiveAndPill(compiled);
+      return;
+    }
+
+    // Post-commit monotonic reveal: only append resolved cards in sequential order below the frontier.
+    if (plan.revealIndices.length > 0 || plan.hideIndices.length > 0) {
+      for (const idx of plan.revealIndices) {
+        const ev = evaluations[idx];
+        if (ev?.decision) {
+          applyCardDecision(ev.card.element, ev.card.videoId, ev.decision);
+        }
+      }
+      for (const idx of plan.hideIndices) {
+        const ev = evaluations[idx];
+        if (ev?.decision) {
+          applyCardDecision(ev.card.element, ev.card.videoId, ev.decision);
+        }
+      }
+      this.stageState.committedFrontierIndex = plan.nextFrontierIndex;
+      updateEmptyShelves(document, false);
+    }
+
+    this.refreshActiveAndPill(compiled);
+  }
+
+  private refreshActiveAndPill(compiled: CompiledFilterPolicy): void {
     if (this.currentVideoId && this.activeClassification) {
       this.applyActiveVideoPolicy(this.currentVideoId, this.activeClassification);
     }

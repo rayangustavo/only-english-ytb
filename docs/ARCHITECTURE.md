@@ -143,10 +143,12 @@ Normalize BCP-47 primary language subtag (lowercased, split on `-` or `_`):
 
 1. **Feed, Search, Subscriptions, Related Sidebar, and Shorts Shelf Cards:**
    - `styles.css` (injected at `document_start`) hides all video card elements by default (`display: none !important`) until explicitly marked `data-oey-visible="true"`, eliminating flash-of-unfiltered-content and blurred placeholders.
-   - `main-bridge.ts` extracts the initial batch of feed `videoId`s from `window.ytInitialData` / `ytd-app.data` and posts `OEY_FEED_VIDEO_IDS_V1` so classification starts before Polymer finishes rendering cards.
-   - `controller.ts` evaluates cards in DOM order on `requestAnimationFrame`: cached `english` videos and `allowedChannelIds` cards receive `data-oey-visible="true"` immediately; `blockedChannelIds` and cached non-English/`unknown` cards remain hidden; uncached cards stay invisible while a bounded lookahead queue (`WatchMetadataFetcher`, max 4 concurrent, 80 ms pacing, scroll-replenished budget, 429 circuit breaker) resolves their audio metadata.
+   - `main-bridge.ts` extracts the initial batch of `{ videoId, channelKeys }` from `window.ytInitialData` / `ytd-app.data` (memoized via `WeakSet`) and posts `OEY_FEED_VIDEO_IDS_V1` so classification starts before Polymer finishes rendering cards.
+   - `surface-stage.ts` + `skeletons.ts` + `controller.ts` stage the initial batch (16 cards on grid/search, 12 on Watch `#related` sidebar) behind delayed native YouTube shimmer skeletons (`120 ms` delay so cached pages render instantaneously; `2200 ms` max ceiling) and reveal the entire resolved batch atomically in a single animation frame.
+   - After initial commit, a strict monotonic DOM-order frontier ensures newly loaded scroll cards only appear below already-visible cards, preventing layout shifts and position jumps across Homepage, Subscriptions, Search, Channel feeds, and Watch `#related`.
+   - On Homepage (`/`) and Watch right sidebar (`#related`), audio-verified analogous English replacement cards (`replacement-engine.ts` + `inline-cards.ts`) are mounted once before reveal in locked positions (auto-detecting flex vs. CSS Grid on Homepage, compact `168×94` horizontal cards on `#related`), with in-place single-slot swapping on hover `×` dismiss.
    - Empty Shorts shelves collapse automatically once all their cards resolve hidden.
-   - A minimal bottom-right `"EN"` badge (showing no hidden-video counters) reveals `"Allow channel"` and `"Pause on page"` / `"Resume"` on hover or click; pausing toggles `html.oey-paused` to reveal all cards immediately without reloading.
+   - A minimal bottom-right `"EN"` badge (showing no hidden-video counters) reveals `"Allow channel"` and `"Pause on page"` / `"Resume"` on hover or click (`Alt+Shift+E` shortcut also toggles `html.oey-paused` reversibly without reload).
 
 2. **Opened Watch Page (`/watch?v=...`) and Opened Shorts (`/shorts/<id>`):**
    - Receive the already-loaded `PlayerResponse` DTO from `main-bridge.ts`.
