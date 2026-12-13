@@ -1,12 +1,15 @@
-import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 
 const root = resolve(import.meta.dirname, '..');
 const distDir = resolve(root, 'dist');
 
-await rm(distDir, { recursive: true, force: true });
+// Keep distDir's inode intact across rebuilds so browser unpacked-extension watchers stay valid.
 await mkdir(distDir, { recursive: true });
+for (const entry of await readdir(distDir)) {
+  await rm(resolve(distDir, entry), { recursive: true, force: true });
+}
 
 await build({
   entryPoints: {
@@ -24,9 +27,9 @@ await build({
   legalComments: 'none',
 });
 
-await copyFile(resolve(root, 'src/manifest.json'), resolve(distDir, 'manifest.json'));
 await copyFile(resolve(root, 'src/content/styles.css'), resolve(distDir, 'styles.css'));
 await copyFile(resolve(root, 'src/popup/popup.html'), resolve(distDir, 'popup.html'));
 await copyFile(resolve(root, 'src/popup/popup.css'), resolve(distDir, 'popup.css'));
+await copyFile(resolve(root, 'src/manifest.json'), resolve(distDir, 'manifest.json'));
 
 console.log('Built extension into dist/');
