@@ -69,11 +69,13 @@ Because `main-bridge.ts` runs in the `MAIN` world alongside YouTube's own script
 If `chrome.storage.local` is used:
 
 - **Stored data minimization:** Store only bounded local extension state:
-  - `oey_settings_v1`: settings (`mode`, `enabled`, `enableInlineReplacements`, `forceOriginalEnglishAudio`, `allowedChannelIds`, `blockedChannelIds`).
+  - `oey_settings_v1`: settings (`mode`, `enabled`, `enableInlineReplacements`, `forceOriginalEnglishAudio`, `autoSkipNonEnglishShorts`, `allowedChannelIds`, `blockedChannelIds`).
   - `oey_video_cache_v1`: bounded LRU `videoId` classification cache (`language`, `rawCode`, `source`, `channelId`, `topicKey`, `updatedAt`, max 2,000 entries).
   - `oey_channel_strikes_v1` and `oey_en_channel_hits_v1`: bounded channel strike/trust maps (max 500 channels, max 4 `videoId`s each).
   - `oey_topic_cache_v1`: 12 h English replacement candidate cache (max 40 topic buckets, max 15 candidates each, avatar URLs restricted to `yt3.ggpht.com` / `yt3.googleusercontent.com`).
+  - `oey_recent_replacements_v1`: bounded LRU replacement rotation/dismissal history (max 120 `videoId`s; 48 h shown TTL, 7-day dismiss TTL).
   - `oey_daily_metrics_v1`: rolling 30-day daily Homepage English vs. non-English counts plus today's deduplication IDs (max 500 `videoId`s).
+- **Local JSON backup/restore:** Export generates a local `Blob` download (`only-english-ytb-backup-YYYY-MM-DD.json`) containing only settings, learned English channel hits, and daily metrics (excluding caches). Import enforces a `512 KB` size cap, strict format/version validation, and full channel/metric sanitization.
 - **Never store:** Cookies, authentication headers, personal account identifiers, or user watch history.
 - **Bounded footprint:** Enforce a strict maximum cache entry count (e.g., 2,000 entries with oldest-first eviction) so local storage cannot grow unbounded or hit quota limits.
 - **No sync leakage:** Use `chrome.storage.local` only — never `chrome.storage.sync` — so browsing metadata stays strictly on the local device.

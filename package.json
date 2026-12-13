@@ -1,6 +1,6 @@
 {
   "name": "only-english-ytb",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local-only Microsoft Edge MV3 extension filtering YouTube videos by audio-language metadata.",
