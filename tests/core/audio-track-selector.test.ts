@@ -77,6 +77,43 @@ describe('audio-track-selector', () => {
     expect(selectOriginalEnglishAudioTrack(ptOriginal, [ptOriginal, enAutoDub])).toBeNull();
   });
 
+  it('extracts nested BCP-47 track IDs when top-level id is an opaque YouTube protobuf string', () => {
+    const ptAutoDub = {
+      id: '251;ChQKBWFjb250EgtkdWJiZWQtYXV0bwoNCgRsYW5nEgVwdC1CUg',
+      dc: {
+        name: 'Português (BR)',
+        id: 'pt-BR.10',
+        isDefault: true,
+        isAutoDubbed: true,
+      },
+    };
+    const enOriginal = {
+      id: '251;ChEKBWFjb250EghvcmlnaW5hbAoICgNkcmMSATEKDQoEbGFuZxIFZW4tVVM',
+      dc: {
+        name: 'English (US) original',
+        id: 'en-US.4',
+        isDefault: false,
+        isAutoDubbed: false,
+      },
+    };
+
+    expect(inspectPlayerAudioTrack(enOriginal)).toMatchObject({
+      id: 'en-US.4',
+      language: 'english',
+      isAutoDubbed: false,
+      isOriginal: true,
+    });
+    expect(inspectPlayerAudioTrack(ptAutoDub)).toMatchObject({
+      id: 'pt-BR.10',
+      language: 'portuguese',
+      isAutoDubbed: true,
+      isOriginal: false,
+    });
+    expect(selectOriginalEnglishAudioTrack(ptAutoDub, [ptAutoDub, enOriginal], 'en-US.4')).toBe(
+      enOriginal,
+    );
+  });
+
   it('extracts preferred original English track ID from PlayerMetadataDTO', () => {
     expect(findPreferredEnglishTrackId(enMultiAudioPtLocale)).toBe('en-US.4');
   });

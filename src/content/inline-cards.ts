@@ -174,6 +174,7 @@ export function mountLockedInlineReplacements(
   surface: SurfaceKind,
   candidates: readonly ReplacementVideoCandidate[],
   onNavigate?: (videoId: string) => void,
+  appendOnly = false,
 ): number {
   if (candidates.length === 0) {
     return 0;
@@ -216,7 +217,7 @@ export function mountLockedInlineReplacements(
   }
 
   const step =
-    visibleNativeCards.length > 0
+    !appendOnly && visibleNativeCards.length > 0
       ? Math.max(1, Math.floor(visibleNativeCards.length / Math.max(1, candidates.length)))
       : 0;
 

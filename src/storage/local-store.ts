@@ -383,6 +383,7 @@ export class LocalStore {
   private dirtyTopics = false;
   private dirtyRecentReplacements = false;
   private dirtyMetrics = false;
+  private selfEchoPending = new Map<string, number>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -435,55 +436,93 @@ export class LocalStore {
   applyExternalChanges(changes: Record<string, { newValue?: unknown }>): {
     settingsChanged: boolean;
     cacheChanged: boolean;
+    cacheCleared: boolean;
     learnedChanged: boolean;
     topicsChanged: boolean;
     metricsChanged: boolean;
   } {
     let settingsChanged = false;
     let cacheChanged = false;
+    let cacheCleared = false;
     let learnedChanged = false;
     let topicsChanged = false;
     let metricsChanged = false;
+    const now = Date.now();
+
+    const isSelfEcho = (key: string): boolean => {
+      const ts = this.selfEchoPending.get(key);
+      if (ts === undefined) {
+        return false;
+      }
+      this.selfEchoPending.delete(key);
+      return now - ts < 1500;
+    };
 
     if (SETTINGS_STORAGE_KEY in changes) {
+      this.selfEchoPending.delete(SETTINGS_STORAGE_KEY);
       this.settings = sanitizeSettings(changes[SETTINGS_STORAGE_KEY]?.newValue);
       this.dirtySettings = false;
       settingsChanged = true;
     }
     if (CACHE_STORAGE_KEY in changes) {
-      this.cache = sanitizeCache(changes[CACHE_STORAGE_KEY]?.newValue, this.maxCacheEntries);
-      this.dirtyCache = false;
-      cacheChanged = true;
+      const nextVal = changes[CACHE_STORAGE_KEY]?.newValue;
+      const isExplicitEmpty =
+        !nextVal || (typeof nextVal === 'object' && Object.keys(nextVal as object).length === 0);
+      if (isExplicitEmpty || !isSelfEcho(CACHE_STORAGE_KEY)) {
+        const prevSize = this.cache.size;
+        this.cache = sanitizeCache(nextVal, this.maxCacheEntries);
+        this.dirtyCache = false;
+        cacheChanged = true;
+        cacheCleared = this.cache.size < prevSize;
+      }
     }
-    if (CHANNEL_STRIKES_STORAGE_KEY in changes) {
+    if (CHANNEL_STRIKES_STORAGE_KEY in changes && !isSelfEcho(CHANNEL_STRIKES_STORAGE_KEY)) {
       this.channelStrikes = sanitizeChannelVideoMap(changes[CHANNEL_STRIKES_STORAGE_KEY]?.newValue);
       this.dirtyStrikes = false;
     }
     if (ENGLISH_HITS_STORAGE_KEY in changes) {
-      this.englishChannelHits = sanitizeChannelVideoMap(
-        changes[ENGLISH_HITS_STORAGE_KEY]?.newValue,
-      );
-      this.dirtyEnglishHits = false;
-      learnedChanged = true;
+      const nextMap = sanitizeChannelVideoMap(changes[ENGLISH_HITS_STORAGE_KEY]?.newValue);
+      const shrunk = nextMap.size < this.englishChannelHits.size;
+      if (shrunk || !isSelfEcho(ENGLISH_HITS_STORAGE_KEY)) {
+        this.englishChannelHits = nextMap;
+        this.dirtyEnglishHits = false;
+        learnedChanged = true;
+      }
     }
     if (TOPIC_CACHE_STORAGE_KEY in changes) {
-      this.topicCache = sanitizeTopicCache(changes[TOPIC_CACHE_STORAGE_KEY]?.newValue);
-      this.dirtyTopics = false;
-      topicsChanged = true;
+      const nextVal = changes[TOPIC_CACHE_STORAGE_KEY]?.newValue;
+      const isExplicitEmpty =
+        !nextVal || (typeof nextVal === 'object' && Object.keys(nextVal as object).length === 0);
+      if (isExplicitEmpty || !isSelfEcho(TOPIC_CACHE_STORAGE_KEY)) {
+        this.topicCache = sanitizeTopicCache(nextVal);
+        this.dirtyTopics = false;
+        topicsChanged = true;
+      }
     }
-    if (RECENT_REPLACEMENTS_STORAGE_KEY in changes) {
+    if (RECENT_REPLACEMENTS_STORAGE_KEY in changes && !isSelfEcho(RECENT_REPLACEMENTS_STORAGE_KEY)) {
       this.recentReplacements = sanitizeRecentReplacements(
         changes[RECENT_REPLACEMENTS_STORAGE_KEY]?.newValue,
       );
       this.dirtyRecentReplacements = false;
     }
     if (METRICS_STORAGE_KEY in changes) {
-      this.metrics = sanitizeMetricsState(changes[METRICS_STORAGE_KEY]?.newValue);
-      this.dirtyMetrics = false;
-      metricsChanged = true;
+      const nextMetrics = sanitizeMetricsState(changes[METRICS_STORAGE_KEY]?.newValue);
+      const cleared = nextMetrics.days.length === 0 && this.metrics.days.length > 0;
+      if (cleared || !isSelfEcho(METRICS_STORAGE_KEY)) {
+        this.metrics = nextMetrics;
+        this.dirtyMetrics = false;
+        metricsChanged = true;
+      }
     }
 
-    return { settingsChanged, cacheChanged, learnedChanged, topicsChanged, metricsChanged };
+    return {
+      settingsChanged,
+      cacheChanged,
+      cacheCleared,
+      learnedChanged,
+      topicsChanged,
+      metricsChanged,
+    };
   }
 
   getSettings(): FilterPolicy {
@@ -1010,6 +1049,11 @@ export class LocalStore {
     if (this.dirtyMetrics) {
       updates[METRICS_STORAGE_KEY] = this.metrics;
       this.dirtyMetrics = false;
+    }
+
+    const flushTs = Date.now();
+    for (const key of Object.keys(updates)) {
+      this.selfEchoPending.set(key, flushTs);
     }
 
     await this.backend.set(updates);

@@ -60,6 +60,7 @@ import { WatchMetadataFetcher } from './watch-metadata-fetcher';
 
 const ACTIVE_VIDEO_FALLBACK_FETCH_MS = 1400;
 const ACTIVE_VIDEO_FAIL_CLOSED_MS = 3000;
+const SHORTS_SKIP_RETRY_DELAYS_MS = [200, 700, 1400, 2200, 3200];
 const SKELETON_SHOW_DELAY_MS = 120;
 const STAGE_MAX_WAIT_MS = 2200;
 const REPLACEMENT_COMMIT_CAP_MS = 1200;
@@ -117,7 +118,7 @@ export class YouTubeFilterController {
   private scanFrameId: number | null = null;
   private fallbackFetchTimer: number | null = null;
   private failClosedTimer: number | null = null;
-  private shortsSkipTimer: number | null = null;
+  private shortsSkipTimers: number[] = [];
   private observer: MutationObserver | null = null;
 
   constructor(
@@ -151,6 +152,34 @@ export class YouTubeFilterController {
       document.addEventListener('DOMContentLoaded', this.bootstrapDom, { once: true });
     } else {
       this.bootstrapDom();
+    }
+  }
+
+  stop(): void {
+    this.clearStageTimers();
+    this.clearActiveTimers();
+    this.clearShortsSkipTimer();
+    if (this.scanFrameId !== null) {
+      if (typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(this.scanFrameId);
+      } else {
+        window.clearTimeout(this.scanFrameId);
+      }
+      this.scanFrameId = null;
+    }
+    this.observer?.disconnect();
+    this.observer = null;
+    window.removeEventListener('message', this.handleMessage);
+    window.removeEventListener('scroll', this.handleScroll);
+    window.removeEventListener('pagehide', this.handlePageFlush);
+    window.removeEventListener('keydown', this.handleKeydown);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    document.removeEventListener('yt-navigate-finish', this.handleRouteChange);
+    document.removeEventListener('play', this.handleVideoPlay, true);
+    document.removeEventListener('click', this.handleHomepageChipClick, true);
+    document.removeEventListener('DOMContentLoaded', this.bootstrapDom);
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.removeListener(this.handleStorageChanged);
     }
   }
 
@@ -231,6 +260,7 @@ export class YouTubeFilterController {
       return;
     }
 
+    const prevEnabled = this.policy.enabled;
     const prevEnableInline = this.policy.enableInlineReplacements;
     const prevForceAudio = this.policy.forceOriginalEnglishAudio;
     const diff = this.store.applyExternalChanges(changes);
@@ -243,7 +273,10 @@ export class YouTubeFilterController {
       }
       if (!this.policy.enableInlineReplacements) {
         clearInlineReplacements(document);
-      } else if (!prevEnableInline && supportsInlineReplacements(this.currentSurface)) {
+      } else if (
+        (!prevEnabled && this.policy.enabled && this.compiledPolicy.enabled) ||
+        (!prevEnableInline && supportsInlineReplacements(this.currentSurface))
+      ) {
         this.resetSurfaceStage(this.currentSurface);
       }
       if (
@@ -256,7 +289,7 @@ export class YouTubeFilterController {
       }
     }
 
-    if (diff.cacheChanged) {
+    if (diff.cacheCleared) {
       this.routeRequestedVideoIds.clear();
       this.transientFailedVideoIds.clear();
     }
@@ -368,8 +401,8 @@ export class YouTubeFilterController {
     this.currentVideoId = nextVideoId;
 
     if (routeChanged) {
-      this.clearShortsSkipTimer();
       if (!window.location.pathname.startsWith('/shorts/')) {
+        this.clearShortsSkipTimer();
         this.shortsSkipper.resetSession();
       }
       this.fetcher.clearQueue();
@@ -547,10 +580,10 @@ export class YouTubeFilterController {
   }
 
   private clearShortsSkipTimer(): void {
-    if (this.shortsSkipTimer !== null) {
-      window.clearTimeout(this.shortsSkipTimer);
-      this.shortsSkipTimer = null;
+    for (const id of this.shortsSkipTimers) {
+      window.clearTimeout(id);
     }
+    this.shortsSkipTimers = [];
   }
 
   private clearActiveTimers(): void {
@@ -633,7 +666,7 @@ export class YouTubeFilterController {
 
     let extraNote: string | null = null;
     if (window.location.pathname.startsWith('/shorts/') && this.policy.autoSkipNonEnglishShorts) {
-      if (this.shortsSkipTimer !== null) {
+      if (this.shortsSkipTimers.length > 0) {
         if (container) {
           pauseVideosInside(container);
         }
@@ -645,15 +678,40 @@ export class YouTubeFilterController {
           pauseVideosInside(container);
         }
         clearPlayerVeil(document);
-        this.shortsSkipTimer = window.setTimeout(() => {
-          this.shortsSkipTimer = null;
-          if (this.currentVideoId !== videoId || !window.location.pathname.startsWith('/shorts/')) {
-            return;
-          }
-          if (!triggerNextShortNavigation(document)) {
-            renderVeil();
-          }
-        }, 180);
+        const lastIndex = SHORTS_SKIP_RETRY_DELAYS_MS.length - 1;
+        SHORTS_SKIP_RETRY_DELAYS_MS.forEach((delay, index) => {
+          const isFinal = index === lastIndex;
+          const timerId = window.setTimeout(() => {
+            if (
+              this.getActiveVideoId() !== videoId ||
+              this.currentVideoId !== videoId ||
+              !window.location.pathname.startsWith('/shorts/')
+            ) {
+              this.clearShortsSkipTimer();
+              return;
+            }
+            const clicked = triggerNextShortNavigation(document);
+            if (isFinal) {
+              if (!clicked) {
+                this.clearShortsSkipTimer();
+                renderVeil();
+              } else {
+                const verifyId = window.setTimeout(() => {
+                  this.clearShortsSkipTimer();
+                  if (
+                    this.getActiveVideoId() === videoId &&
+                    this.currentVideoId === videoId &&
+                    window.location.pathname.startsWith('/shorts/')
+                  ) {
+                    renderVeil();
+                  }
+                }, 400);
+                this.shortsSkipTimers.push(verifyId);
+              }
+            }
+          }, delay);
+          this.shortsSkipTimers.push(timerId);
+        });
         return;
       }
       if (skip.pausedByLimit) {
@@ -852,6 +910,45 @@ export class YouTubeFilterController {
 
     const maxToMount = this.currentSurface === 'watch_sidebar' ? 6 : 8;
     const toMount = resolvedCandidates.slice(0, maxToMount);
+
+    // If cold-topic replacement search finishes after the commit deadline, append cleanly without shifting visible cards.
+    if (toMount.length === 0) {
+      void replacementPromise.then((lateCandidates) => {
+        if (
+          lateCandidates.length === 0 ||
+          generation !== this.routeGeneration ||
+          !this.compiledPolicy.enabled ||
+          !this.policy.enableInlineReplacements
+        ) {
+          return;
+        }
+        const lateToMount = lateCandidates.slice(0, maxToMount);
+        const mountLate = (): void => {
+          if (
+            generation !== this.routeGeneration ||
+            !this.compiledPolicy.enabled ||
+            !this.policy.enableInlineReplacements
+          ) {
+            return;
+          }
+          const mountedCount = mountLockedInlineReplacements(
+            document,
+            this.currentSurface,
+            lateToMount,
+            this.handleNavigateReplacement,
+            true,
+          );
+          if (mountedCount > 0) {
+            void this.store.markReplacementsShown(lateToMount.map((item) => item.videoId));
+          }
+        };
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(mountLate);
+        } else {
+          mountLate();
+        }
+      });
+    }
 
     // Atomic single-frame reveal: apply native cards, mount locked replacements, remove skeleton.
     const commitInFrame = (): void => {
@@ -1161,5 +1258,11 @@ export class YouTubeFilterController {
   }
 }
 
-const controller = new YouTubeFilterController();
-void controller.start();
+if (
+  typeof document !== 'undefined' &&
+  typeof window !== 'undefined' &&
+  (globalThis as Record<string, unknown>).__OEY_DISABLE_AUTO_START__ !== true
+) {
+  const controller = new YouTubeFilterController();
+  void controller.start();
+}

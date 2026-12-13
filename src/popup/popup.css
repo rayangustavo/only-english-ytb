@@ -254,24 +254,23 @@ body {
 }
 
 .oey-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
   gap: 4px;
 }
 
 .oey-tab {
   appearance: none;
+  flex: 1 1 auto;
   border: 1px solid #272727;
   background: #121212;
   color: #aaaaaa;
   border-radius: 7px;
-  padding: 6px 4px;
+  padding: 6px 6px;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: center;
 }
 
 .oey-tab:hover {

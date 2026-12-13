@@ -25,7 +25,7 @@ const TOGGLE_ITEMS: ReadonlyArray<{ key: BooleanSettingKey; label: string }> = [
 const TAB_ITEMS: ReadonlyArray<{ id: ChannelTab; label: string }> = [
   { id: 'blocked', label: 'Bloqueados' },
   { id: 'allowed', label: 'Permitidos' },
-  { id: 'learned', label: 'Aprendidos EN' },
+  { id: 'learned', label: 'Inglês' },
 ];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(

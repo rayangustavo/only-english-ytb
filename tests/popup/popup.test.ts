@@ -168,7 +168,7 @@ describe('popup UI', () => {
 
     expect(blockedTab.textContent).toBe('Bloqueados (2)');
     expect(allowedTab.textContent).toBe('Permitidos (1)');
-    expect(learnedTab.textContent).toBe('Aprendidos EN (1)');
+    expect(learnedTab.textContent).toBe('Inglês (1)');
 
     // Filter blocked tab case-insensitively
     searchInput.value = 'CANALBR';
@@ -207,7 +207,7 @@ describe('popup UI', () => {
 
     (document.querySelector('.oey-remove-btn') as HTMLButtonElement).click();
     await flushMicrotasks();
-    expect(learnedTab.textContent).toBe('Aprendidos EN (0)');
+    expect(learnedTab.textContent).toBe('Inglês (0)');
 
     const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
     await reloaded.load();
@@ -439,7 +439,7 @@ describe('popup UI', () => {
     expect(document.querySelector('button[data-tab="blocked"]')?.textContent).toBe('Bloqueados (1)');
     expect(document.querySelector('button[data-tab="allowed"]')?.textContent).toBe('Permitidos (1)');
     expect(document.querySelector('button[data-tab="learned"]')?.textContent).toBe(
-      'Aprendidos EN (1)',
+      'Inglês (1)',
     );
 
     const reloaded = new LocalStore(targetBackend, { flushDelayMs: 0 });

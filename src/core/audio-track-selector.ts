@@ -53,18 +53,26 @@ function inferLanguageFromName(name: string | null): LanguageClass {
 
 export function inspectPlayerAudioTrack(rawTrack: unknown): InspectedPlayerAudioTrack {
   const records = collectCandidateRecords(rawTrack);
-  let id: string | null = null;
+  let structuredId: string | null = null;
+  let fallbackId: string | null = null;
   let name: string | null = null;
   let xtags: string | null = null;
   let isAutoDubbedFlag: boolean | null = null;
   let isOriginalFlag: boolean | null = null;
 
   for (const rec of records) {
-    if (id === null) {
-      if (typeof rec.id === 'string' && rec.id.trim().length > 0) {
-        id = rec.id.trim();
-      } else if (typeof rec.audioTrackId === 'string' && rec.audioTrackId.trim().length > 0) {
-        id = rec.audioTrackId.trim();
+    for (const rawId of [rec.id, rec.audioTrackId]) {
+      if (typeof rawId !== 'string') {
+        continue;
+      }
+      const trimmed = rawId.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      if (structuredId === null && TRACK_ID_PATTERN.test(trimmed)) {
+        structuredId = trimmed;
+      } else if (fallbackId === null) {
+        fallbackId = trimmed;
       }
     }
     if (name === null) {
@@ -85,6 +93,7 @@ export function inspectPlayerAudioTrack(rawTrack: unknown): InspectedPlayerAudio
     }
   }
 
+  let id = structuredId;
   if (id === null) {
     for (const rec of records) {
       for (const val of Object.values(rec)) {
@@ -97,6 +106,9 @@ export function inspectPlayerAudioTrack(rawTrack: unknown): InspectedPlayerAudio
         break;
       }
     }
+  }
+  if (id === null) {
+    id = fallbackId;
   }
 
   const trackTypeCode = getTrackTypeCode(id);

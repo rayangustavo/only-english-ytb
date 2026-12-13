@@ -275,7 +275,7 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
 }
 
 .oey-inline-card__title {
-  color: var(--yt-spec-text-primary, #f1f1f1);
+  color: var(--yt-spec-text-primary, #0f0f0f);
   font-size: 16px;
   font-weight: 500;
   line-height: 22px;
@@ -287,9 +287,17 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
   margin-bottom: 4px;
 }
 
+html[dark] .oey-inline-card__title {
+  color: #f1f1f1;
+}
+
+html:not([dark]) .oey-inline-card__title {
+  color: #0f0f0f;
+}
+
 .oey-inline-card__channel,
 .oey-inline-card__stats {
-  color: var(--yt-spec-text-secondary, #aaaaaa);
+  color: var(--yt-spec-text-secondary, #606060);
   font-size: 14px;
   line-height: 20px;
   text-decoration: none;
@@ -298,8 +306,22 @@ html:not(.oey-paused) [data-oey-replacement="true"] {
   text-overflow: ellipsis;
 }
 
+html[dark] .oey-inline-card__channel,
+html[dark] .oey-inline-card__stats {
+  color: #aaaaaa;
+}
+
+html:not([dark]) .oey-inline-card__channel,
+html:not([dark]) .oey-inline-card__stats {
+  color: #606060;
+}
+
 .oey-inline-card__channel:hover {
-  color: var(--yt-spec-text-primary, #f1f1f1);
+  color: var(--yt-spec-text-primary, #0f0f0f);
+}
+
+html[dark] .oey-inline-card__channel:hover {
+  color: #f1f1f1;
 }
 
 /* Compact horizontal variant for Watch right sidebar (#related) */
