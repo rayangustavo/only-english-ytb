@@ -30,6 +30,13 @@ await build({
 await copyFile(resolve(root, 'src/content/styles.css'), resolve(distDir, 'styles.css'));
 await copyFile(resolve(root, 'src/popup/popup.html'), resolve(distDir, 'popup.html'));
 await copyFile(resolve(root, 'src/popup/popup.css'), resolve(distDir, 'popup.css'));
+
+const distIconsDir = resolve(distDir, 'icons');
+await mkdir(distIconsDir, { recursive: true });
+for (const iconName of ['icon-16.png', 'icon-32.png', 'icon-48.png', 'icon-128.png']) {
+  await copyFile(resolve(root, 'src/icons', iconName), resolve(distIconsDir, iconName));
+}
+
 await copyFile(resolve(root, 'src/manifest.json'), resolve(distDir, 'manifest.json'));
 
 console.log('Built extension into dist/');

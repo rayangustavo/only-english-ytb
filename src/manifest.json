@@ -1,11 +1,23 @@
 {
   "manifest_version": 3,
   "name": "Only English YouTube (Local Filter)",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Filters YouTube videos locally using already-loaded audio-language metadata.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Only English YouTube"
+    "default_title": "Only English YouTube",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "permissions": ["storage"],
   "content_scripts": [

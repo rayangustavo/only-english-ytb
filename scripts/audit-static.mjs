@@ -19,6 +19,39 @@ if (manifest.action?.default_popup !== 'popup.html') {
   );
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const REQUIRED_ICON_SIZES = ['16', '32', '48', '128'];
+const referencedIcons = new Set();
+
+for (const [label, iconMap] of [
+  ['manifest.icons', manifest.icons],
+  ['manifest.action.default_icon', manifest.action?.default_icon],
+]) {
+  if (!iconMap || typeof iconMap !== 'object' || Array.isArray(iconMap)) {
+    errors.push(`Missing required icon map ${label} in manifest.json`);
+    continue;
+  }
+  for (const size of REQUIRED_ICON_SIZES) {
+    const relPath = iconMap[size];
+    if (typeof relPath !== 'string' || relPath.trim().length === 0) {
+      errors.push(`Missing size "${size}" in ${label}`);
+    } else {
+      referencedIcons.add(relPath);
+    }
+  }
+}
+
+for (const iconRelPath of referencedIcons) {
+  try {
+    const iconBytes = await readFile(resolve(distDir, iconRelPath));
+    if (iconBytes.length < PNG_SIGNATURE.length || !iconBytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+      errors.push(`Icon dist/${iconRelPath} does not have a valid PNG signature`);
+    }
+  } catch {
+    errors.push(`Missing required icon asset dist/${iconRelPath}`);
+  }
+}
+
 const allowedPermissions = new Set(['storage']);
 const permissions = Array.isArray(manifest.permissions) ? manifest.permissions : [];
 for (const perm of permissions) {

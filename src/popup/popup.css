@@ -285,6 +285,68 @@ body {
   border-color: #3ea6ff;
 }
 
+.oey-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oey-add-row[hidden] {
+  display: none;
+}
+
+.oey-add-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid #272727;
+  background: #0f0f0f;
+  color: #f1f1f1;
+  font-size: 12px;
+  outline: none;
+}
+
+.oey-add-input::placeholder {
+  color: #aaaaaa;
+}
+
+.oey-add-input:focus {
+  border-color: #3ea6ff;
+}
+
+.oey-add-btn {
+  appearance: none;
+  border: 1px solid rgba(62, 166, 255, 0.5);
+  background: rgba(62, 166, 255, 0.14);
+  color: #3ea6ff;
+  border-radius: 7px;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.oey-add-btn:hover {
+  background: rgba(62, 166, 255, 0.24);
+  border-color: #3ea6ff;
+}
+
+.oey-channel-feedback {
+  font-size: 11px;
+  color: #2ba640;
+}
+
+.oey-channel-feedback--error {
+  color: #ff6b6b;
+}
+
+.oey-channel-feedback[hidden] {
+  display: none;
+}
+
 .oey-search {
   width: 100%;
   padding: 6px 9px;
@@ -332,6 +394,31 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.oey-channel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.oey-allow-btn {
+  appearance: none;
+  border: 1px solid rgba(43, 166, 64, 0.45);
+  background: transparent;
+  color: #2ba640;
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.oey-allow-btn:hover {
+  background: rgba(43, 166, 64, 0.16);
 }
 
 .oey-remove-btn {
@@ -370,6 +457,12 @@ body {
   gap: 6px;
 }
 
+.oey-backup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
 .oey-action-btn {
   appearance: none;
   border: 1px solid #272727;
@@ -397,4 +490,8 @@ body {
   min-height: 16px;
   font-size: 11px;
   color: #2ba640;
+}
+
+.oey-feedback--error {
+  color: #ff6b6b;
 }

@@ -1,4 +1,6 @@
-import { computeImmersionSummary } from '../core/metrics';
+import { parseAndValidateBackup, serializeBackup } from '../core/backup';
+import { normalizeChannelKey } from '../core/language';
+import { computeImmersionSummary, toLocalDateKey } from '../core/metrics';
 import type { FilterPolicy } from '../core/types';
 import { LocalStore } from '../storage/local-store';
 
@@ -6,12 +8,18 @@ type ChannelTab = 'blocked' | 'allowed' | 'learned';
 type BooleanSettingKey =
   | 'enabled'
   | 'enableInlineReplacements'
-  | 'forceOriginalEnglishAudio';
+  | 'forceOriginalEnglishAudio'
+  | 'autoSkipNonEnglishShorts';
+
+export interface PopupInitOptions {
+  onExportDownload?: (filename: string, json: string) => void;
+}
 
 const TOGGLE_ITEMS: ReadonlyArray<{ key: BooleanSettingKey; label: string }> = [
   { key: 'enabled', label: 'Filtro ativo' },
   { key: 'enableInlineReplacements', label: 'Substituições inline em inglês' },
   { key: 'forceOriginalEnglishAudio', label: 'Forçar áudio original (anti auto-dub)' },
+  { key: 'autoSkipNonEnglishShorts', label: 'Pular Shorts não-inglês automaticamente' },
 ];
 
 const TAB_ITEMS: ReadonlyArray<{ id: ChannelTab; label: string }> = [
@@ -40,6 +48,7 @@ export async function initPopup(
   doc: Document,
   store: LocalStore,
   nowMs: () => number = () => Date.now(),
+  options?: PopupInitOptions,
 ): Promise<void> {
   const root = doc.getElementById('oey-popup-root');
   if (!root) {
@@ -50,7 +59,10 @@ export async function initPopup(
 
   let activeTab: ChannelTab = 'blocked';
   let searchQuery = '';
+  let channelFeedbackText = '';
+  let channelFeedbackIsError = false;
   let feedbackText = '';
+  let feedbackIsError = false;
 
   root.replaceChildren();
 
@@ -124,11 +136,58 @@ export async function initPopup(
     btn.dataset.tab = tab.id;
     btn.addEventListener('click', () => {
       activeTab = tab.id;
+      channelFeedbackText = '';
+      channelFeedbackIsError = false;
       renderChannels();
     });
     tabsBar.append(btn);
     tabButtons.set(tab.id, btn);
   }
+
+  const addRow = createEl(doc, 'div', 'oey-add-row');
+  const addInput = createEl(doc, 'input', 'oey-add-input');
+  addInput.type = 'text';
+  addInput.placeholder = 'Adicionar @canal ou URL...';
+  const addBtn = createEl(doc, 'button', 'oey-add-btn', '+ Adicionar');
+  addBtn.type = 'button';
+
+  const submitAddChannel = (): void => {
+    if (activeTab === 'learned') {
+      return;
+    }
+    const normalized = normalizeChannelKey(addInput.value);
+    if (!normalized) {
+      channelFeedbackText = 'Informe um @handle, URL ou ID de canal válido.';
+      channelFeedbackIsError = true;
+      renderChannelFeedback();
+      return;
+    }
+    const targetTab = activeTab;
+    const addPromise =
+      targetTab === 'blocked'
+        ? store.addBlockedChannels([normalized])
+        : store.addAllowedChannels([normalized]);
+
+    void addPromise.then(() => {
+      addInput.value = '';
+      channelFeedbackText = `Canal ${normalized} adicionado.`;
+      channelFeedbackIsError = false;
+      renderChannels();
+    });
+  };
+
+  addBtn.addEventListener('click', submitAddChannel);
+  addInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submitAddChannel();
+    }
+  });
+  addRow.append(addInput, addBtn);
+
+  const channelFeedbackEl = createEl(doc, 'div', 'oey-channel-feedback');
+  channelFeedbackEl.setAttribute('role', 'status');
+  channelFeedbackEl.hidden = true;
 
   const searchInput = createEl(doc, 'input', 'oey-search');
   searchInput.type = 'search';
@@ -139,7 +198,7 @@ export async function initPopup(
   });
 
   const channelList = createEl(doc, 'ul', 'oey-channel-list');
-  channelsCard.append(channelsLabel, tabsBar, searchInput, channelList);
+  channelsCard.append(channelsLabel, tabsBar, addRow, channelFeedbackEl, searchInput, channelList);
 
   // Maintenance Card
   const maintenanceCard = createEl(doc, 'section', 'oey-card');
@@ -153,6 +212,7 @@ export async function initPopup(
   clearVideosBtn.addEventListener('click', () => {
     void store.clearVideoCache().then(() => {
       feedbackText = 'Cache de vídeos limpo.';
+      feedbackIsError = false;
       renderMaintenance();
     });
   });
@@ -163,6 +223,7 @@ export async function initPopup(
   clearTopicsBtn.addEventListener('click', () => {
     void store.clearTopicCache().then(() => {
       feedbackText = 'Cache de tópicos limpo.';
+      feedbackIsError = false;
       renderMaintenance();
     });
   });
@@ -178,15 +239,101 @@ export async function initPopup(
   clearMetricsBtn.addEventListener('click', () => {
     void store.clearMetrics().then(() => {
       feedbackText = 'Métricas zeradas.';
+      feedbackIsError = false;
       renderImmersion();
       renderMaintenance();
     });
   });
 
   actionGrid.append(clearVideosBtn, clearTopicsBtn, clearMetricsBtn);
+
+  const backupGrid = createEl(doc, 'div', 'oey-backup-grid');
+
+  const exportBackupBtn = createEl(doc, 'button', 'oey-action-btn', 'Exportar JSON');
+  exportBackupBtn.type = 'button';
+  exportBackupBtn.dataset.action = 'export-backup';
+  exportBackupBtn.addEventListener('click', () => {
+    const now = nowMs();
+    const json = serializeBackup(store.exportBackup(now));
+    const filename = `only-english-ytb-backup-${toLocalDateKey(now)}.json`;
+    if (options?.onExportDownload) {
+      options.onExportDownload(filename, json);
+    } else {
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = doc.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.hidden = true;
+      doc.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+    feedbackText = 'Backup exportado.';
+    feedbackIsError = false;
+    renderMaintenance();
+  });
+
+  const importBackupBtn = createEl(doc, 'button', 'oey-action-btn', 'Importar JSON');
+  importBackupBtn.type = 'button';
+  importBackupBtn.dataset.action = 'import-backup';
+
+  const importFileInput = createEl(doc, 'input');
+  importFileInput.type = 'file';
+  importFileInput.accept = 'application/json,.json';
+  importFileInput.dataset.role = 'import-file';
+  importFileInput.hidden = true;
+
+  importBackupBtn.addEventListener('click', () => {
+    importFileInput.click();
+  });
+
+  importFileInput.addEventListener('change', () => {
+    const file = importFileInput.files?.[0];
+    if (!file) {
+      return;
+    }
+    void (async () => {
+      try {
+        const raw = await file.text();
+        const result = parseAndValidateBackup(raw);
+        if (!result.ok) {
+          feedbackText = result.error;
+          feedbackIsError = true;
+          renderMaintenance();
+          return;
+        }
+        await store.importBackup(result.data);
+        feedbackText = 'Backup importado com sucesso.';
+        feedbackIsError = false;
+        renderHeader();
+        renderImmersion();
+        renderToggles();
+        renderChannels();
+        renderMaintenance();
+      } catch {
+        feedbackText = 'Falha ao ler o arquivo de backup.';
+        feedbackIsError = true;
+        renderMaintenance();
+      } finally {
+        importFileInput.value = '';
+      }
+    })();
+  });
+
+  backupGrid.append(exportBackupBtn, importBackupBtn);
+
   const feedbackEl = createEl(doc, 'div', 'oey-feedback');
   feedbackEl.setAttribute('role', 'status');
-  maintenanceCard.append(maintenanceLabel, cacheStatsText, actionGrid, feedbackEl);
+  maintenanceCard.append(
+    maintenanceLabel,
+    cacheStatsText,
+    actionGrid,
+    backupGrid,
+    importFileInput,
+    feedbackEl,
+  );
 
   root.append(header, immersionCard, togglesCard, channelsCard, maintenanceCard);
 
@@ -280,6 +427,14 @@ export async function initPopup(
     return store.getLearnedEnglishChannels();
   }
 
+  function renderChannelFeedback(): void {
+    channelFeedbackEl.textContent = channelFeedbackText;
+    channelFeedbackEl.hidden = activeTab === 'learned' || channelFeedbackText.length === 0;
+    channelFeedbackEl.className = channelFeedbackIsError
+      ? 'oey-channel-feedback oey-channel-feedback--error'
+      : 'oey-channel-feedback';
+  }
+
   function renderChannels(): void {
     const settings = store.getSettings();
     const counts: Record<ChannelTab, number> = {
@@ -298,6 +453,8 @@ export async function initPopup(
       btn.setAttribute('aria-pressed', String(tab.id === activeTab));
     }
 
+    addRow.hidden = activeTab === 'learned';
+    renderChannelFeedback();
     renderChannelList();
   }
 
@@ -326,6 +483,20 @@ export async function initPopup(
       const name = createEl(doc, 'span', 'oey-channel-name', channelKey);
       name.title = channelKey;
 
+      const actions = createEl(doc, 'div', 'oey-channel-actions');
+
+      if (tabForRemoval === 'blocked') {
+        const allowBtn = createEl(doc, 'button', 'oey-allow-btn', 'Permitir');
+        allowBtn.type = 'button';
+        allowBtn.dataset.action = 'allow-channel';
+        allowBtn.addEventListener('click', () => {
+          void store.addAllowedChannels([channelKey]).then(() => {
+            renderChannels();
+          });
+        });
+        actions.append(allowBtn);
+      }
+
       const removeBtn = createEl(doc, 'button', 'oey-remove-btn', 'Remover');
       removeBtn.type = 'button';
       removeBtn.addEventListener('click', () => {
@@ -341,7 +512,8 @@ export async function initPopup(
         });
       });
 
-      li.append(name, removeBtn);
+      actions.append(removeBtn);
+      li.append(name, actions);
       channelList.append(li);
     }
   }
@@ -350,6 +522,9 @@ export async function initPopup(
     const { videoCount, topicCount } = store.getCacheStats();
     cacheStatsText.textContent = `${videoCount} vídeos • ${topicCount} tópicos em cache`;
     feedbackEl.textContent = feedbackText;
+    feedbackEl.className = feedbackIsError
+      ? 'oey-feedback oey-feedback--error'
+      : 'oey-feedback';
   }
 
   renderHeader();

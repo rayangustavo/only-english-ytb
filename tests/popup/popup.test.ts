@@ -116,10 +116,14 @@ describe('popup UI', () => {
     const audioToggle = document.querySelector(
       'input[data-setting="forceOriginalEnglishAudio"]',
     ) as HTMLInputElement;
+    const shortsToggle = document.querySelector(
+      'input[data-setting="autoSkipNonEnglishShorts"]',
+    ) as HTMLInputElement;
 
     expect(enabledToggle.checked).toBe(true);
     expect(inlineToggle.checked).toBe(true);
     expect(audioToggle.checked).toBe(true);
+    expect(shortsToggle.checked).toBe(false);
 
     enabledToggle.checked = false;
     enabledToggle.dispatchEvent(new Event('change'));
@@ -134,11 +138,16 @@ describe('popup UI', () => {
     audioToggle.dispatchEvent(new Event('change'));
     await flushMicrotasks();
 
+    shortsToggle.checked = true;
+    shortsToggle.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
     const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
     await reloaded.load();
     expect(reloaded.getSettings().enabled).toBe(false);
     expect(reloaded.getSettings().enableInlineReplacements).toBe(false);
     expect(reloaded.getSettings().forceOriginalEnglishAudio).toBe(false);
+    expect(reloaded.getSettings().autoSkipNonEnglishShorts).toBe(true);
   });
 
   it('switches channel tabs, filters by search query, and removes channels from each list', async () => {
@@ -271,5 +280,175 @@ describe('popup UI', () => {
     await reloaded.load();
     expect(reloaded.getCacheStats()).toEqual({ videoCount: 0, topicCount: 0 });
     expect(reloaded.getMetricsState().days).toEqual([]);
+  });
+
+  it('adds channels manually on blocked and allowed tabs and hides add row on learned tab', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { flushDelayMs: 0 });
+
+    await initPopup(document, store);
+
+    const blockedTab = document.querySelector('button[data-tab="blocked"]') as HTMLButtonElement;
+    const allowedTab = document.querySelector('button[data-tab="allowed"]') as HTMLButtonElement;
+    const learnedTab = document.querySelector('button[data-tab="learned"]') as HTMLButtonElement;
+    const addRow = document.querySelector('.oey-add-row') as HTMLElement;
+    const addInput = document.querySelector('.oey-add-input') as HTMLInputElement;
+    const addBtn = document.querySelector('.oey-add-btn') as HTMLButtonElement;
+    const channelFeedback = document.querySelector('.oey-channel-feedback') as HTMLElement;
+
+    expect(addRow.hidden).toBe(false);
+
+    // Invalid empty input shows error feedback
+    addInput.value = '   ';
+    addBtn.click();
+    expect(channelFeedback.hidden).toBe(false);
+    expect(channelFeedback.textContent).toBe('Informe um @handle, URL ou ID de canal válido.');
+
+    // Add full YouTube URL on blocked tab via click
+    addInput.value = 'https://www.youtube.com/@CanalPT/videos?sub=1';
+    addBtn.click();
+    await flushMicrotasks();
+    expect(addInput.value).toBe('');
+    expect(blockedTab.textContent).toBe('Bloqueados (1)');
+    expect(channelFeedback.textContent).toBe('Canal @canalpt adicionado.');
+
+    // Switch to allowed tab and add via Enter key
+    allowedTab.click();
+    expect(addRow.hidden).toBe(false);
+    addInput.value = 'https://www.youtube.com/channel/UC1234567890';
+    addInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flushMicrotasks();
+    expect(addInput.value).toBe('');
+    expect(allowedTab.textContent).toBe('Permitidos (1)');
+    expect(channelFeedback.textContent).toBe('Canal UC1234567890 adicionado.');
+
+    // Learned tab hides manual add row
+    learnedTab.click();
+    expect(addRow.hidden).toBe(true);
+
+    const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
+    await reloaded.load();
+    expect(reloaded.getSettings().blockedChannelIds).toEqual(['@canalpt']);
+    expect(reloaded.getSettings().allowedChannelIds).toEqual(['UC1234567890']);
+  });
+
+  it('moves a blocked channel directly to allowed when clicking Permitir', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { flushDelayMs: 0 });
+    await store.load();
+    await store.addBlockedChannels(['@Fireship']);
+
+    await initPopup(document, store);
+
+    const blockedTab = document.querySelector('button[data-tab="blocked"]') as HTMLButtonElement;
+    const allowedTab = document.querySelector('button[data-tab="allowed"]') as HTMLButtonElement;
+    const allowBtn = document.querySelector(
+      'button[data-action="allow-channel"]',
+    ) as HTMLButtonElement;
+
+    expect(allowBtn).not.toBeNull();
+    expect(allowBtn.textContent).toBe('Permitir');
+
+    allowBtn.click();
+    await flushMicrotasks();
+
+    expect(blockedTab.textContent).toBe('Bloqueados (0)');
+    expect(allowedTab.textContent).toBe('Permitidos (1)');
+
+    allowedTab.click();
+    expect(document.querySelector('button[data-action="allow-channel"]')).toBeNull();
+    expect(document.querySelector('.oey-channel-name')?.textContent).toBe('@fireship');
+
+    const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
+    await reloaded.load();
+    expect(reloaded.getSettings().blockedChannelIds).toEqual([]);
+    expect(reloaded.getSettings().allowedChannelIds).toEqual(['@fireship']);
+  });
+
+  it('exports backup JSON, imports valid backup JSON, and rejects invalid backup JSON', async () => {
+    const fixedNow = new Date(2026, 4, 20, 12, 0, 0).getTime();
+    const { backend: sourceBackend } = createMemoryBackend();
+    const sourceStore = new LocalStore(sourceBackend, { flushDelayMs: 0 });
+    await sourceStore.load();
+    await sourceStore.saveSettings({
+      ...sourceStore.getSettings(),
+      enabled: false,
+      autoSkipNonEnglishShorts: true,
+      allowedChannelIds: ['@veritasium'],
+      blockedChannelIds: ['@canalbr'],
+    });
+    await sourceStore.recordConfirmedEnglishForChannels(['@3blue1brown'], 'aaaaaaaaaaa');
+    await sourceStore.recordConfirmedEnglishForChannels(['@3blue1brown'], 'bbbbbbbbbbb');
+    await sourceStore.recordHomeVideoMetric('ccccccccccc', 'english', fixedNow);
+
+    let exportedFilename = '';
+    let exportedJson = '';
+    await initPopup(document, sourceStore, () => fixedNow, {
+      onExportDownload(filename, json) {
+        exportedFilename = filename;
+        exportedJson = json;
+      },
+    });
+
+    (
+      document.querySelector('button[data-action="export-backup"]') as HTMLButtonElement
+    ).click();
+
+    expect(exportedFilename).toBe('only-english-ytb-backup-2026-05-20.json');
+    expect(exportedJson).toContain('"format": "only-english-ytb-backup"');
+    expect(document.querySelector('.oey-feedback')?.textContent).toBe('Backup exportado.');
+
+    // Mount fresh popup with empty target store to test import
+    mountRoot();
+    const { backend: targetBackend } = createMemoryBackend();
+    const targetStore = new LocalStore(targetBackend, { flushDelayMs: 0 });
+    await initPopup(document, targetStore, () => fixedNow);
+
+    const fileInput = document.querySelector(
+      'input[data-role="import-file"]',
+    ) as HTMLInputElement;
+    const feedback = document.querySelector('.oey-feedback') as HTMLElement;
+
+    // Invalid JSON is rejected with feedback error
+    const badFile = new File(['{not valid json'], 'bad.json', { type: 'application/json' });
+    Object.defineProperty(fileInput, 'files', { value: [badFile], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
+    expect(feedback.textContent).toBe('JSON inválido.');
+    expect(feedback.classList.contains('oey-feedback--error')).toBe(true);
+    expect(targetStore.getSettings().allowedChannelIds).toEqual([]);
+
+    // Valid backup JSON restores settings, learned channels, and metrics
+    const validFile = new File([exportedJson], exportedFilename, { type: 'application/json' });
+    Object.defineProperty(fileInput, 'files', { value: [validFile], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
+    expect(feedback.textContent).toBe('Backup importado com sucesso.');
+    expect(feedback.classList.contains('oey-feedback--error')).toBe(false);
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Pausado');
+    expect(
+      (
+        document.querySelector(
+          'input[data-setting="autoSkipNonEnglishShorts"]',
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    expect(document.querySelector('.oey-immersion-percent')?.textContent).toBe('100%');
+    expect(document.querySelector('button[data-tab="blocked"]')?.textContent).toBe('Bloqueados (1)');
+    expect(document.querySelector('button[data-tab="allowed"]')?.textContent).toBe('Permitidos (1)');
+    expect(document.querySelector('button[data-tab="learned"]')?.textContent).toBe(
+      'Aprendidos EN (1)',
+    );
+
+    const reloaded = new LocalStore(targetBackend, { flushDelayMs: 0 });
+    await reloaded.load();
+    expect(reloaded.getSettings().enabled).toBe(false);
+    expect(reloaded.getSettings().autoSkipNonEnglishShorts).toBe(true);
+    expect(reloaded.getSettings().allowedChannelIds).toEqual(['@veritasium']);
+    expect(reloaded.getSettings().blockedChannelIds).toEqual(['@canalbr']);
+    expect(reloaded.getLearnedEnglishChannels()).toEqual(['@3blue1brown']);
+    expect(reloaded.getMetricsState().days).toHaveLength(1);
   });
 });
