@@ -29,9 +29,9 @@
 
 - Zero requests to external origins, third-party APIs, backends, analytics, or telemetry.
 - Zero calls to `/youtubei/v1/*`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, or dynamic script/image tags.
-- `dist/main-bridge.js` (`MAIN` world) makes zero network requests.
+- `dist/main-bridge.js` (`MAIN` world) and `dist/popup.js` (MV3 action popup) make zero network requests.
 - `dist/controller.js` (`ISOLATED` world) permits only two bounded `fetch` call sites, both same-origin `https://www.youtube.com` with `credentials: "omit"` (no session cookies sent, zero watch/search history pollution):
-  - `src/content/watch-metadata-fetcher.ts`: `GET https://www.youtube.com/watch?v=<11-char-id>` (max 3 concurrent, 120 ms pacing, streaming early abort after `ytInitialPlayerResponse`, 60 s circuit breaker on HTTP 429/403).
+  - `src/content/watch-metadata-fetcher.ts`: `GET https://www.youtube.com/watch?v=<11-char-id>&hl=en` (max 3 concurrent, 120 ms pacing, streaming early abort after `ytInitialPlayerResponse`, 60 s circuit breaker on HTTP 429/403).
   - `src/content/replacement-engine.ts`: `GET https://www.youtube.com/results?search_query=...&hl=en&gl=US&sp=EgIIBA==` (max 2 searches per Homepage visit, 12 h topic cache, 60 s cooldown on HTTP 429/403).
 - Rendered replacement card images are restricted strictly to YouTube's official image CDNs (`https://i.ytimg.com`, `https://yt3.ggpht.com`, `https://yt3.googleusercontent.com`).
 - No remote code execution, no `eval`, no `new Function`, and no `unsafe-inline` scripts.
@@ -45,21 +45,21 @@ Because `main-bridge.ts` runs in the `MAIN` world alongside YouTube's own script
 
 ### Bridge Contract Rules
 
-1. **One-way minimal data flow:** The `MAIN` bridge only sends read-only, extracted audio/caption signal fields (`videoId`, `channelId`, `defaultAudioTrackIndex`, `audioTracks`, `streamingAudioTracks`, `asrCaptionLanguages`) — never full `ytInitialPlayerResponse` blobs, session tokens, cookies, or `responseContext`.
-2. **Strict receiver validation in `ISOLATED` world:**
-   - Verify `event.source === window`.
-   - Verify `event.origin === 'https://www.youtube.com'`.
-   - Verify fixed message type discriminator (`type === 'OEY_PLAYER_METADATA_V1'`).
-   - Validate every field with explicit runtime type guards (`typeof`, `Array.isArray`, string length caps, bounded array lengths).
-   - Validate `videoId` matches `^[A-Za-z0-9_-]{11}$` and matches the current page URL's `v` parameter or `/shorts/<id>` path before acting on watch/Shorts state.
-3. **No privileged actions triggered from `MAIN` world:** The `MAIN` world can never write settings, modify allowlists, disable filtering, or invoke extension APIs.
+1. **Minimal sanitized payloads:**
+   - `MAIN -> ISOLATED`: sends only extracted audio/caption signal fields (`OEY_PLAYER_METADATA_V1`) and bounded feed `{ videoId, channelKeys }` prefetch hints (`OEY_FEED_VIDEO_IDS_V1`) — never full `ytInitialPlayerResponse` blobs, session tokens, cookies, or `responseContext`.
+   - `ISOLATED -> MAIN`: sends only `OEY_REQUEST_METADATA_V1`, `OEY_FORCE_ORIGINAL_AUDIO_V1` (`{ videoId, preferredTrackId }`), and `OEY_NAVIGATE_VIDEO_V1` (`{ videoId }`).
+2. **Strict validation on both sides:**
+   - Verify `event.source === window` and `event.origin === 'https://www.youtube.com'`.
+   - Verify fixed message type discriminators and explicit runtime type guards (`typeof`, `Array.isArray`, string length caps, bounded array lengths).
+   - Validate `videoId` against `^[A-Za-z0-9_-]{11}$` and verify active `videoId` matches the current page URL's `v` parameter or `/shorts/<id>` path before acting on watch/Shorts state or audio track switching.
+3. **No privileged actions triggered from `MAIN` world:** The `MAIN` world can never write settings, modify allowlists/blocklists, disable filtering, or invoke `chrome.*` extension APIs.
 
 ---
 
 ## DOM and XSS Safety
 
 - Never assign untrusted strings to `innerHTML`, `outerHTML`, `insertAdjacentHTML`, or `document.write`.
-- Construct any injected UI (player veil, status pill) exclusively via `document.createElement`, `textContent`, static CSS classes, and inline event listeners.
+- Construct all injected UI (player veil, status pill, inline replacement cards, skeletons) and the toolbar popup (`src/popup/popup.ts`) exclusively via `document.createElement`, `textContent`, static CSS classes, and DOM event listeners.
 - Do not interpolate YouTube titles, channel names, or `displayName` strings into HTML or CSS selectors.
 
 ---
@@ -68,10 +68,13 @@ Because `main-bridge.ts` runs in the `MAIN` world alongside YouTube's own script
 
 If `chrome.storage.local` is used:
 
-- **Stored data minimization:** Store only:
-  - Extension settings (`mode`, `enabled`, `allowedChannelIds`).
-  - Bounded `videoId` classification cache (`{ [videoId]: { language, source, updatedAt } }`).
-- **Never store:** Video titles, descriptions, full URLs, search queries, cookies, authentication headers, or user identity information.
+- **Stored data minimization:** Store only bounded local extension state:
+  - `oey_settings_v1`: settings (`mode`, `enabled`, `enableInlineReplacements`, `forceOriginalEnglishAudio`, `allowedChannelIds`, `blockedChannelIds`).
+  - `oey_video_cache_v1`: bounded LRU `videoId` classification cache (`language`, `rawCode`, `source`, `channelId`, `topicKey`, `updatedAt`, max 2,000 entries).
+  - `oey_channel_strikes_v1` and `oey_en_channel_hits_v1`: bounded channel strike/trust maps (max 500 channels, max 4 `videoId`s each).
+  - `oey_topic_cache_v1`: 12 h English replacement candidate cache (max 40 topic buckets, max 15 candidates each, avatar URLs restricted to `yt3.ggpht.com` / `yt3.googleusercontent.com`).
+  - `oey_daily_metrics_v1`: rolling 30-day daily Homepage English vs. non-English counts plus today's deduplication IDs (max 500 `videoId`s).
+- **Never store:** Cookies, authentication headers, personal account identifiers, or user watch history.
 - **Bounded footprint:** Enforce a strict maximum cache entry count (e.g., 2,000 entries with oldest-first eviction) so local storage cannot grow unbounded or hit quota limits.
 - **No sync leakage:** Use `chrome.storage.local` only — never `chrome.storage.sync` — so browsing metadata stays strictly on the local device.
 

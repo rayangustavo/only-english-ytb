@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Only English YouTube (Local Filter)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Filters YouTube videos locally using already-loaded audio-language metadata.",
   "action": {
     "default_popup": "popup.html",
