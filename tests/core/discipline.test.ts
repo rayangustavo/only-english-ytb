@@ -119,4 +119,32 @@ describe('discipline state machine', () => {
       }),
     ).toEqual(createLockedUnlockState());
   });
+
+  it('rehydrates stale localized challenge text in storage to current English text while preserving challenge id and answer index', () => {
+    const sanitized = sanitizeUnlockState({
+      stepIndex: 0,
+      totalSteps: 2,
+      activeChallenge: {
+        id: 'fv-rice-theorem',
+        category: 'formal_verification',
+        prompt: 'Qual é o enunciado preciso do Teorema de Rice?',
+        options: ['A', 'B', 'Correta', 'D', 'E'],
+        expectedAnswer: '2',
+      },
+      lastCategory: null,
+      failedAttempts: 1,
+      retryBlockedUntil: 1_700_000_045_000,
+      unlockReadyAt: null,
+      unlockConfirmExpiresAt: null,
+      pausedUntil: null,
+    });
+
+    expect(sanitized.activeChallenge?.id).toBe('fv-rice-theorem');
+    expect(sanitized.activeChallenge?.prompt).toContain("Rice's Theorem");
+    expect(sanitized.activeChallenge?.expectedAnswer).toBe('2');
+    expect(sanitized.activeChallenge?.options).toHaveLength(5);
+    expect(sanitized.activeChallenge?.options[2]).toContain('Every non-trivial semantic property');
+    expect(sanitized.failedAttempts).toBe(1);
+    expect(sanitized.retryBlockedUntil).toBe(1_700_000_045_000);
+  });
 });

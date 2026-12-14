@@ -916,6 +916,29 @@ export function generateStepChallenge(
   return generateConceptualChallenge(rng, excludeIds, avoidCategory);
 }
 
+export function rehydrateChallenge(challenge: ActiveChallenge): ActiveChallenge {
+  const current = CONCEPTUAL_QUESTIONS.find((q) => q.id === challenge.id);
+  if (!current || challenge.prompt === current.prompt) {
+    return challenge;
+  }
+
+  const targetIdx = Number(challenge.expectedAnswer);
+  if (!Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx > current.distractors.length) {
+    return challenge;
+  }
+
+  const options = [...current.distractors];
+  options.splice(targetIdx, 0, current.correctOption);
+
+  return {
+    id: current.id,
+    category: current.category,
+    prompt: current.prompt,
+    options,
+    expectedAnswer: String(targetIdx),
+  };
+}
+
 export function verifyChallengeAnswer(challenge: ActiveChallenge, rawAnswer: string): boolean {
   const cleaned = rawAnswer.trim();
   if (cleaned.length === 0) {

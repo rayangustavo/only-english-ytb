@@ -1,4 +1,4 @@
-import { generateStepChallenge, verifyChallengeAnswer } from './challenges';
+import { generateStepChallenge, rehydrateChallenge, verifyChallengeAnswer } from './challenges';
 import type {
   ActiveChallenge,
   ChallengeCategory,
@@ -69,13 +69,13 @@ function sanitizeChallenge(raw: unknown): ActiveChallenge | null {
     return null;
   }
 
-  return {
+  return rehydrateChallenge({
     id: obj.id,
     category: obj.category as ChallengeCategory,
     prompt: obj.prompt,
     options,
     expectedAnswer: obj.expectedAnswer,
-  };
+  });
 }
 
 function sanitizeTimestamp(raw: unknown): number | null {
