@@ -60,7 +60,8 @@ describe('discipline state machine', () => {
     expect(wrong3.nextState.activeChallenge?.id).not.toBe(firstId);
     expect(wrong3.nextState.failedAttempts).toBe(0);
 
-    // Solve step 0 after penalty expires -> advances to step 1
+    // Solve step 0 after penalty expires -> advances to step 1 in a different category
+    const step0Category = wrong3.nextState.activeChallenge!.category;
     const step1 = submitChallengeAnswer(
       wrong3.nextState,
       wrong3.nextState.activeChallenge!.expectedAnswer,
@@ -69,6 +70,7 @@ describe('discipline state machine', () => {
     );
     expect(step1.status).toBe('step_passed');
     expect(step1.nextState.stepIndex).toBe(1);
+    expect(step1.nextState.activeChallenge?.category).not.toBe(step0Category);
     expect(isFilterEffectivelyEnabled(step1.nextState, t0 + 150_000)).toBe(true);
 
     // Solve step 1 -> enters 8-minute cooling-off (filter MUST stay enabled!)
@@ -112,7 +114,7 @@ describe('discipline state machine', () => {
     expect(
       sanitizeUnlockState({
         stepIndex: 99,
-        activeChallenge: { id: 'bad', kind: 'choice', category: 'blockchain', prompt: 'x', options: ['a'], expectedAnswer: '5' },
+        activeChallenge: { id: 'bad', category: 'blockchain', prompt: 'x', options: ['a'], expectedAnswer: '5' },
         pausedUntil: -10,
       }),
     ).toEqual(createLockedUnlockState());

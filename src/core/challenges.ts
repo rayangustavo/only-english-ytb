@@ -2,7 +2,7 @@ import type { ActiveChallenge, ChallengeCategory } from './types';
 
 export interface ConceptualQuestion {
   id: string;
-  category: Exclude<ChallengeCategory, 'calculus'>;
+  category: ChallengeCategory;
   prompt: string;
   correctOption: string;
   distractors: readonly [string, string, string, string];
@@ -12,11 +12,10 @@ export const CATEGORY_LABELS: Record<ChallengeCategory, string> = {
   formal_verification: 'Verificação Formal',
   blockchain: 'Blockchain & Consenso',
   cryptography: 'Criptografia',
-  calculus: 'Cálculo (Integrais)',
 };
 
 export const CONCEPTUAL_QUESTIONS: readonly ConceptualQuestion[] = [
-  // --- Verificação Formal (10) ---
+  // --- Verificação Formal (20) ---
   {
     id: 'fv-cook-completeness',
     category: 'formal_verification',
@@ -157,8 +156,148 @@ export const CONCEPTUAL_QUESTIONS: readonly ConceptualQuestion[] = [
       'Igualdade proposicional não pode ser usada para reescrita em tipos dependentes.',
     ],
   },
+  {
+    id: 'fv-goedel-incompleteness',
+    category: 'formal_verification',
+    prompt:
+      'O que garante o Primeiro Teorema da Incompletude de Gödel sobre sistemas formais efetivamente axiomatizáveis e consistentes capazes de expressar a aritmética básica?',
+    correctOption:
+      'Existe ao menos uma sentença verdadeira no modelo padrão dos números naturais que não é provável nem refutável dentro do sistema formal.',
+    distractors: [
+      'Todo sistema formal consistente é incapaz de provar qualquer propriedade sobre números primos.',
+      'A lógica proposicional clássica é incompleta e admite tautologias sem derivação finita.',
+      'Qualquer sistema formal inconsistente não consegue derivar contradições sobre a aritmética.',
+      'Adicionar um número finito de novos axiomas elimina permanentemente a incompletude da aritmética de Peano.',
+    ],
+  },
+  {
+    id: 'fv-bmc-vs-k-induction',
+    category: 'formal_verification',
+    prompt:
+      'Qual a diferença fundamental entre Bounded Model Checking (BMC) puro e verificação por k-indução para invariantes de segurança?',
+    correctOption:
+      'BMC puro busca contraexemplos até profundidade k sem provar ausência global de falhas, enquanto k-indução acrescenta um passo indutivo sobre k transições para provar o invariante em traços infinitos.',
+    distractors: [
+      'BMC prova propriedades de liveness arbitrárias, enquanto k-indução só funciona para máquinas sem ciclos.',
+      'k-indução substitui o solver SAT/SMT por enumeração explícita de todos os estados alcançáveis.',
+      'BMC é completo para qualquer sistema infinito com k = 1, dispensando limiar de completude.',
+      'k-indução dispensa caso base e verifica apenas o passo de indução a partir de estados arbitrários.',
+    ],
+  },
+  {
+    id: 'fv-separation-logic-frame',
+    category: 'formal_verification',
+    prompt:
+      'Na Lógica de Separação (Reynolds / O’Hearn), qual é a função da Regra do Frame ({P} C {Q} ⇒ {P * R} C {Q * R}) para raciocínio modular sobre ponteiros?',
+    correctOption:
+      'Permite preservar asserções sobre regiões disjuntas da memória (R) que não são tocadas pelo comando C, garantindo raciocínio local sem reanalisar o heap inteiro.',
+    distractors: [
+      'Permite que dois ponteiros distintos compartilhem o mesmo endereço de memória sem aliasing.',
+      'Converte qualquer programa concorrente com locks em um programa sequencial equivalente.',
+      'Elimina a necessidade de invariantes de laço ao verificar listas ligadas e árvores.',
+      'Garante que o coletor de lixo libere automaticamente toda região descrita por R.',
+    ],
+  },
+  {
+    id: 'fv-cegar-spurious',
+    category: 'formal_verification',
+    prompt:
+      'No ciclo CEGAR (Counterexample-Guided Abstraction Refinement), o que acontece quando um contraexemplo encontrado no modelo abstrato se revela espúrio no sistema concreto?',
+    correctOption:
+      'O algoritmo refina a abstração adicionando novos predicados (por exemplo, via interpolação de Craig) de modo a eliminar o traço espúrio na próxima iteração.',
+    distractors: [
+      'O verificador encerra imediatamente declarando o sistema concreto provadamente seguro.',
+      'O modelo concreto é simplificado removendo as transições que divergiram do modelo abstrato.',
+      'O contraexemplo espúrio é reportado como bug real porque abstrações conservadoras nunca geram falsos positivos.',
+      'A abstração é descartada permanentemente em favor de testes aleatórios (fuzzing).',
+    ],
+  },
+  {
+    id: 'fv-buchi-omega',
+    category: 'formal_verification',
+    prompt:
+      'Na abordagem baseada em autômatos para model checking de LTL (M ⊨ φ), como a satisfação da fórmula é reduzida a um problema de grafos?',
+    correctOption:
+      'Constrói-se um autômato de Büchi para a negação ¬φ, faz-se o produto síncrono com M e verifica-se se não existe caminho infinito aceitante (vazio de L(M × A_¬φ)).',
+    distractors: [
+      'Constrói-se um autômato finito determinístico para φ e verifica-se se todos os estados finais são alcançáveis em 1 passo.',
+      'Converte-se M em uma gramática livre de contexto e testa-se equivalência de linguagens finitas.',
+      'Verifica-se se o autômato de Büchi de φ não possui nenhum ciclo no grafo de estados.',
+      'Simula-se M por um número fixo de passos igual ao número de subfórmulas de φ.',
+    ],
+  },
+  {
+    id: 'fv-pdr-ic3',
+    category: 'formal_verification',
+    prompt:
+      'Qual inovação central torna o algoritmo IC3 / PDR (Property Directed Reachability) eficiente para provar invariantes em sistemas de estados grandes?',
+    correctOption:
+      'Mantém uma sequência incremental de sobre-aproximações indutivas relativas por frame e bloqueia estados ruins de trás para frente usando consultas SAT locais de um passo, sem desenrolar toda a relação de transição.',
+    distractors: [
+      'Constrói explicitamente o BDD exato de todo o conjunto de estados alcançáveis antes de checar a propriedade.',
+      'Desenrola a relação de transição até o diâmetro completo do sistema em uma única fórmula SAT gigante.',
+      'Substitui lógica booleana por simulação probabilística de Monte Carlo sobre traços finitos.',
+      'Exige que o usuário forneça manualmente um invariante indutivo já fortalecido antes da execução.',
+    ],
+  },
+  {
+    id: 'fv-coinductive-productivity',
+    category: 'formal_verification',
+    prompt:
+      'Em assistentes de prova com tipos coindutivos (como streams infinitos), qual condição substitui o decrescimento estrutural exigido na recursão sobre tipos indutivos?',
+    correctOption:
+      'Produtividade (guardedness): chamadas corecursivas devem estar protegidas sob construtores para garantir que cada elemento subsequente seja produzido em tempo finito.',
+    distractors: [
+      'Normalização fraca: toda expressão coindutiva deve reduzir completamente a um valor finito antes da avaliação.',
+      'Linearidade estrita: cada variável do stream só pode ser lida exatamente uma vez.',
+      'Finitude de domínio: o tipo dos elementos do stream precisa ser finito e enumerável.',
+      'Comutatividade da função geradora sobre todos os pares de índices naturais.',
+    ],
+  },
+  {
+    id: 'fv-univalence-hott',
+    category: 'formal_verification',
+    prompt:
+      'Na Teoria de Tipos Homotópica (HoTT), o que estabelece o Axioma da Univalência de Voevodsky?',
+    correctOption:
+      'Que o tipo de igualdades entre dois tipos (A = B) é equivalente ao tipo de equivalências entre eles (A ≃ B), permitindo transportar estruturas e provas ao longo de isomorfismos.',
+    distractors: [
+      'Que todo tipo habitado possui no máximo um único habitante (irrelevância de prova universal).',
+      'Que o axioma da escolha clássica implica decidibilidade de igualdade em qualquer tipo de função.',
+      'Que todos os tipos indutivos superiores colapsam em conjuntos discretos de nível homotópico 0.',
+      'Que igualdade definicional e equivalência de funções são indistinguíveis sem qualquer axioma.',
+    ],
+  },
+  {
+    id: 'fv-presburger-vs-peano',
+    category: 'formal_verification',
+    prompt:
+      'Qual contraste fundamental existe entre a Aritmética de Presburger e a Aritmética de Peano quanto à decidibilidade em verificação automatizada?',
+    correctOption:
+      'A Aritmética de Presburger (adição e ordem inteira, sem multiplicação irrestrita) é decidível, enquanto a Aritmética de Peano (com adição e multiplicação) é indecidível.',
+    distractors: [
+      'Ambas são decidíveis em tempo polinomial por eliminação de Fourier–Motzkin.',
+      'A Aritmética de Peano é decidível graças ao princípio de indução; a de Presburger é indecidível.',
+      'A Aritmética de Presburger inclui multiplicação entre variáveis livres, mas exclui negação lógica.',
+      'Nenhuma teoria aritmética de primeira ordem com quantificadores sobre ℤ é decidível.',
+    ],
+  },
+  {
+    id: 'fv-tla-stuttering',
+    category: 'formal_verification',
+    prompt:
+      'Em TLA+ (Temporal Logic of Actions), por que especificações de ações são escritas na forma [A]_v (isto é, A ∨ v’ = v), impondo invariância a stuttering?',
+    correctOption:
+      'Para viabilizar refinamento e composição modular: uma implementação com passos internos mais granulares que não alteram as variáveis observáveis v continua satisfazendo a especificação abstrata.',
+    distractors: [
+      'Para impedir que qualquer processo execute duas ações consecutivas sem trocar de estado.',
+      'Porque o model checker TLC não consegue avaliar fórmulas que contenham o operador temporal □.',
+      'Para forçar que toda especificação TLA+ seja livre de deadlocks automaticamente.',
+      'Para garantir que todas as variáveis do sistema tenham domínios estritamente finitos.',
+    ],
+  },
 
-  // --- Blockchain & Consenso (10) ---
+  // --- Blockchain & Consenso (20) ---
   {
     id: 'bc-flp-impossibility',
     category: 'blockchain',
@@ -299,8 +438,148 @@ export const CONCEPTUAL_QUESTIONS: readonly ConceptualQuestion[] = [
       'Porque exigem que cada bloco inclua uma cópia completa da árvore de estado anterior.',
     ],
   },
+  {
+    id: 'bc-ebb-and-flow',
+    category: 'blockchain',
+    prompt:
+      'Segundo o dilema de Disponibilidade vs. Finalidade (protocolos Ebb-and-Flow como Gasper), por que redes como o Ethereum combinam LMD-GHOST com Casper FFG em vez de usar apenas um único protocolo?',
+    correctOption:
+      'Nenhum protocolo único garante simultaneamente disponibilidade dinâmica (crescer com participação variável) e finalidade segura sob assincronia; combinar os dois fornece um prefixo finalizado seguro dentro de uma cadeia sempre disponível.',
+    distractors: [
+      'Porque LMD-GHOST só funciona com Proof-of-Work enquanto Casper FFG exige canais de pagamento off-chain.',
+      'Porque Casper FFG produz novos blocos a cada 1 segundo e LMD-GHOST apenas audita transações antigas.',
+      'Para permitir que menos de 1/3 dos validadores finalize checkpoints durante partições de rede.',
+      'Porque validadores não conseguem assinar atestações e propor blocos usando o mesmo conjunto de chaves.',
+    ],
+  },
+  {
+    id: 'bc-hotstuff-linear',
+    category: 'blockchain',
+    prompt:
+      'Como o consenso HotStuff reduz a complexidade de comunicação da troca de líder (view-change) para O(n) em comparação ao custo quadrático/cúbico do PBFT clássico?',
+    correctOption:
+      'Usando comunicação em estrela mediada pelo líder com assinaturas de limiar (Quorum Certificates de tamanho O(1)) e uma fase extra de commit que evita retransmitir provas O(n²) na troca de view.',
+    distractors: [
+      'Eliminando completamente o líder e usando inundação gossip ponto-a-ponto em cada etapa.',
+      'Reduzindo o quórum mínimo de segurança de 2f + 1 para f + 1 validadores.',
+      'Executando consenso apenas entre 3 validadores fixos escolhidos no bloco gênese.',
+      'Trocando a hipótese de sincronia parcial por comunicação puramente assíncrona sem timeouts.',
+    ],
+  },
+  {
+    id: 'bc-selfish-mining',
+    category: 'blockchain',
+    prompt:
+      'No ataque de Selfish Mining (Eyal & Sirer) em Proof-of-Work, como um minerador consegue obter receita desproporcional mesmo com menos de 50% do hashpower total?',
+    correctOption:
+      'Retendo blocos recém-minerados em uma ramificação privada e revelando-os estrategicamente para causar forks que desperdiçam trabalho dos mineradores honestos e aumentam sua fatia relativa após o ajuste de dificuldade.',
+    distractors: [
+      'Reescrevendo transações já confirmadas há centenas de blocos sem gastar energia computacional.',
+      'Alterando diretamente a função SHA-256 para reduzir pela metade o alvo de dificuldade apenas para seus blocos.',
+      'Bloqueando todas as transações da mempool para forçar taxas negativas aos demais mineradores.',
+      'Forjando assinaturas ECDSA dos blocos honestos para redirecionar a recompensa coinbase.',
+    ],
+  },
+  {
+    id: 'bc-nakamoto-latency-security',
+    category: 'blockchain',
+    prompt:
+      'Na análise formal do consenso Nakamoto com atraso de propagação Δ e taxa de blocos λ, qual consequência direta ocorre se o produto λ·Δ ficar alto demais?',
+    correctOption:
+      'Cresce a taxa de forks naturais (blocos órfãos), fragmentando o hashpower honesto e derrubando o limiar efetivo de tolerância a adversários bem abaixo de 50%.',
+    distractors: [
+      'A dificuldade de mineração cai a zero e todos os blocos passam a ser finalizados instantaneamente.',
+      'O tamanho das provas de Merkle cresce exponencialmente em relação ao número de transações.',
+      'O protocolo passa automaticamente a satisfazer segurança bizantina com 1/3 de falha em rede assíncrona.',
+      'Apenas nós leves perdem sincronia, enquanto a segurança da cadeia mais longa entre mineradores não muda.',
+    ],
+  },
+  {
+    id: 'bc-eip4844-blobs',
+    category: 'blockchain',
+    prompt:
+      'No EIP-4844 (Proto-Danksharding), por que blobs reduzem drasticamente o custo de disponibilidade de dados dos rollups em comparação com calldata tradicional?',
+    correctOption:
+      'Porque possuem um mercado de taxas independente, expõem apenas seus compromissos KZG (versioned hashes) à EVM e são podados pela camada de consenso após uma janela limitada (~18 dias), sem inflar o estado permanente.',
+    distractors: [
+      'Porque blobs nunca são propagados pela rede P2P e ficam armazenados apenas no servidor do sequenciador.',
+      'Porque a EVM executa opcodes de blob com custo zero de gás e os mantém eternamente no storage trie.',
+      'Porque blobs eliminam a necessidade de provas de fraude ou de validade nos rollups.',
+      'Porque cada blob é validado apenas pelo proponente do bloco sem amostragem nem compromissos criptográficos.',
+    ],
+  },
+  {
+    id: 'bc-dls-partial-synchrony',
+    category: 'blockchain',
+    prompt:
+      'Como o modelo de Sincronia Parcial (Dwork–Lynch–Stockmeyer, 1988) contorna a impossibilidade FLP no projeto de protocolos BFT práticos?',
+    correctOption:
+      'Assume um instante desconhecido GST após o qual mensagens entre nós honestos chegam em até Δ; protocolos preservam safety em todo momento (mesmo antes de GST) e garantem liveness após GST.',
+    distractors: [
+      'Assume que nenhuma falha bizantina ocorre antes do instante GST.',
+      'Sacrifica safety durante assincronia para manter liveness constante a cada rodada.',
+      'Exige relógios físicos perfeitamente sincronizados por GPS com erro zero entre todos os nós.',
+      'Restringe o protocolo a tolerar apenas falhas de parada (crash) sem nós maliciosos.',
+    ],
+  },
+  {
+    id: 'bc-reentrancy-cei',
+    category: 'blockchain',
+    prompt:
+      'Por que o padrão Checks-Effects-Interactions (CEI) mitiga vulnerabilidades clássicas de reentrância em contratos inteligentes na EVM?',
+    correctOption:
+      'Porque atualiza todas as variáveis de estado críticas (Effects) antes de transferir controle a contratos externos (Interactions), impedindo que uma chamada reentrante explore saldos ou estados desatualizados.',
+    distractors: [
+      'Porque proíbe que o contrato receba ETH via funções fallback ou receive.',
+      'Porque executa chamadas externas em um bloco futuro após a confirmação do consenso.',
+      'Porque substitui todas as chamadas CALL por DELEGATECALL com limite fixo de 2300 gás.',
+      'Porque torna todas as funções de estado puramente imutáveis (view) durante a transação.',
+    ],
+  },
+  {
+    id: 'bc-utxo-vs-account',
+    category: 'blockchain',
+    prompt:
+      'Qual diferença arquitetural central distingue o modelo UTXO (Bitcoin) do modelo de Contas (Ethereum) em termos de concorrência e proteção contra replay?',
+    correctOption:
+      'No modelo UTXO cada transação consome saídas únicas e explícitas (facilitando validação paralela e evitando replay naturalmente), enquanto o modelo de Contas muta estado global e exige nonces sequenciais por conta.',
+    distractors: [
+      'O modelo UTXO exige nonces globais estritamente ordenados por carteira, enquanto o modelo de Contas dispensa nonces.',
+      'O modelo de Contas permite validação totalmente paralela de quaisquer duas transações sem detectar conflitos de estado.',
+      'No modelo UTXO não é possível executar scripts condicionais nem multisig.',
+      'O modelo UTXO armazena saldos acumulados por endereço em uma Merkle Patricia Trie mutável.',
+    ],
+  },
+  {
+    id: 'bc-eclipse-attack',
+    category: 'blockchain',
+    prompt:
+      'O que caracteriza um Eclipse Attack na camada de rede P2P de uma blockchain e qual seu impacto principal sobre o nó vítima?',
+    correctOption:
+      'O atacante monopoliza todas as conexões de pares do nó vítima, isolando-o da rede honesta para alimentar uma visão manipulada da cadeia (viabilizando double-spend ou cooptação de seu poder de mineração).',
+    distractors: [
+      'O atacante descobre a chave privada do validador interceptando pacotes TLS não autenticados.',
+      'O atacante inunda a mempool com transações válidas de alta taxa para paralisar todos os blocos globalmente.',
+      'O atacante altera o código dos contratos inteligentes já implantados substituindo o bytecode na árvore de estado.',
+      'O atacante explora colisões no hash Keccak-256 para gerar dois blocos diferentes com o mesmo cabeçalho.',
+    ],
+  },
+  {
+    id: 'bc-validium-vs-zkrollup',
+    category: 'blockchain',
+    prompt:
+      'Em escalabilidade L2, qual é a principal diferença de suposição de confiança entre um ZK-Rollup e um Validium?',
+    correctOption:
+      'Ambos provam validade das transições via provas ZK na L1, mas o Validium mantém os dados de transação off-chain (ex.: em um comitê DAC), podendo impedir reconstrução de estado e saídas forçadas se os dados forem retidos.',
+    distractors: [
+      'O Validium usa provas de fraude otimistas de 7 dias, enquanto o ZK-Rollup usa provas de validade.',
+      'O Validium permite que o operador falsifique saldos e roube fundos mesmo sem violar a soundness do circuito ZK.',
+      'O ZK-Rollup não publica compromissos de estado na L1, ao contrário do Validium.',
+      'O Validium oferece garantias de disponibilidade de dados estritamente mais fortes que a camada base L1.',
+    ],
+  },
 
-  // --- Criptografia Moderna & ZK (10) ---
+  // --- Criptografia Moderna & ZK (20) ---
   {
     id: 'cr-ecdsa-nonce-reuse',
     category: 'cryptography',
@@ -441,11 +720,147 @@ export const CONCEPTUAL_QUESTIONS: readonly ConceptualQuestion[] = [
       'Binding só pode ser garantido se o esquema for interativo em pelo menos 3 rodadas.',
     ],
   },
+  {
+    id: 'cr-aes-gcm-nonce-reuse',
+    category: 'cryptography',
+    prompt:
+      'No modo autenticado AES-GCM, qual consequência catastrófica ocorre quando um mesmo nonce é reutilizado em duas mensagens cifradas sob a mesma chave?',
+    correctOption:
+      'Vaza o XOR dos dois plaintexts (fluxo CTR repetido) e permite recuperar a subchave de autenticação GHASH H resolvendo um polinômio em GF(2¹²⁸), habilitando forjamento arbitrário de tags (Forbidden Attack).',
+    distractors: [
+      'Apenas o primeiro bloco de 16 bytes fica legível; a autenticidade GHASH permanece totalmente intacta.',
+      'A chave mestra AES de 256 bits é exposta diretamente no cabeçalho da tag de autenticação.',
+      'A reutilização de nonce só compromete segurança se os dois plaintexts tiverem exatamente o mesmo comprimento.',
+      'O modo GCM detecta automaticamente a colisão de nonce na decifragem e rotaciona a chave.',
+    ],
+  },
+  {
+    id: 'cr-dh-mitm',
+    category: 'cryptography',
+    prompt:
+      'Por que o protocolo de troca de chaves Diffie–Hellman efêmero puro (sem assinaturas nem certificados) permanece vulnerável a Man-in-the-Middle mesmo em grupos onde DDH é intratável?',
+    correctOption:
+      'Porque não autentica a identidade das partes: um atacante ativo intercepta as chaves públicas e estabelece dois segredos DH independentes (um com cada lado), decifrando e re-cifrando o tráfego.',
+    distractors: [
+      'Porque o atacante resolve o logaritmo discreto em tempo linear observando gᵃ e gᵇ na rede.',
+      'Porque o segredo compartilhado gᵃᵇ é transmitido em texto claro no terceiro pacote do handshake.',
+      'Porque grupos multiplicativos primos sempre possuem subgrupos triviais que anulam gᵃᵇ.',
+      'Porque DDH garante apenas integridade, mas não confidencialidade passiva contra eavesdroppers.',
+    ],
+  },
+  {
+    id: 'cr-bls-rogue-key',
+    category: 'cryptography',
+    prompt:
+      'Em esquemas de assinaturas agregadas BLS, o que é o Rogue-Key Attack e como protocolos modernos o neutralizam?',
+    correctOption:
+      'Um atacante registra uma chave pública maliciosa calculada para cancelar a chave pública de uma vítima na agregação; neutraliza-se exigindo Proof of Possession (PoP) da chave secreta ou assinaturas ponderadas/distintas.',
+    distractors: [
+      'Um atacante reutiliza o nonce k de uma assinatura BLS para extrair a chave privada por álgebra linear.',
+      'Um atacante quebra o pareamento bilinear escolhendo uma mensagem vazia de comprimento zero.',
+      'Um atacante substitui a curva BLS12-381 por uma curva singular durante a verificação local.',
+      'Previne-se apenas aumentando o tamanho do hash da mensagem de 256 para 512 bits.',
+    ],
+  },
+  {
+    id: 'cr-r1cs-vs-plonkish',
+    category: 'cryptography',
+    prompt:
+      'Qual vantagem prática a aritmetização PLONKish (com custom gates e lookup arguments) oferece sobre R1CS tradicional em circuitos ZK?',
+    correctOption:
+      'Permite portas polinomiais customizadas e tabelas de consulta (lookups) que expressam operações não-algébricas (XOR, shifts, SHA-256, range checks) com muito menos restrições do que em R1CS puro.',
+    distractors: [
+      'Elimina a necessidade de qualquer compromisso polinomial, tornando todas as provas de tamanho zero.',
+      'Dispensa completamente a geração de witness pelo provador durante a criação da prova.',
+      'Converte qualquer circuito NP-completo em uma única porta linear sem multiplicações.',
+      'Garante resistência pós-quântica automática mesmo quando combinada com compromissos KZG.',
+    ],
+  },
+  {
+    id: 'cr-fri-low-degree',
+    category: 'cryptography',
+    prompt:
+      'Em sistemas zk-STARK, qual propriedade o protocolo FRI (Fast Reed–Solomon IOP of Proximity) verifica eficientemente?',
+    correctOption:
+      'Verifica em tempo e tamanho de prova polilogarítmico que uma função comprometida via árvores de Merkle está próxima (em distância de Hamming) de um polinômio de grau baixo < d, por dobramento aleatório recursivo.',
+    distractors: [
+      'Verifica igualdade de emparelhamentos bilineares sobre curvas elípticas sem usar funções hash.',
+      'Fatora polinômios de grau arbitrário sobre ℤ em fatores irredutíveis em tempo constante.',
+      'Garante que o witness possui exatamente metade dos bits iguais a zero.',
+      'Substitui a árvore de Merkle por criptografia RSA homomórfica na verificação das consultas.',
+    ],
+  },
+  {
+    id: 'cr-padding-oracle-cbc',
+    category: 'cryptography',
+    prompt:
+      'Como um ataque de Padding Oracle consegue decifrar blocos em AES-CBC (PKCS#7) sem conhecer a chave secreta?',
+    correctOption:
+      'Modificando bytes do bloco cifrado anterior Cᵢ₋₁ e observando se o servidor distingue erro de padding de outros erros, o atacante deduz o estado intermediário e recupera o plaintext Pᵢ byte a byte.',
+    distractors: [
+      'Invertendo diretamente a S-box do AES quando o último byte do texto claro é igual a 0x01.',
+      'Forçando o servidor a reutilizar o mesmo vetor de inicialização (IV) para revelar a chave AES.',
+      'Explorando colisões de hash no modo CBC-MAC para obter a tabela de expansão de chave.',
+      'Medindo apenas o tamanho total em bytes da resposta HTTP sem alterar nenhum bloco cifrado.',
+    ],
+  },
+  {
+    id: 'cr-random-oracle-model',
+    category: 'cryptography',
+    prompt:
+      'O que é o Random Oracle Model (ROM) em provas de segurança criptográfica e qual sua limitação teórica clássica (Canetti–Goldreich–Halevi)?',
+    correctOption:
+      'Modela funções hash como um oráculo verdadeiramente aleatório ideal; sua limitação é existirem esquemas provadamente seguros no ROM que se tornam inseguros sob qualquer instanciação concreta por uma função hash real.',
+    distractors: [
+      'É um gerador físico de entropia quântica; sua limitação é exigir sincronização de relógio por satélite.',
+      'Garante que toda prova válida no ROM implica automaticamente segurança incondicional no modelo padrão.',
+      'Aplica-se exclusivamente a cifras de fluxo simétricas e não pode modelar a transformada de Fiat–Shamir.',
+      'Prova que SHA-256 é indistingível de uma permutação aleatória contra adversários com tempo infinito.',
+    ],
+  },
+  {
+    id: 'cr-lwe-post-quantum',
+    category: 'cryptography',
+    prompt:
+      'Por que problemas baseados em reticulados como LWE / Module-LWE (ML-KEM, ML-DSA) são a base principal da criptografia pós-quântica padronizada?',
+    correctOption:
+      'Admitem reduções de segurança de pior caso para problemas geométricos difíceis em reticulados (como GapSVP/SIVP), para os quais não se conhece algoritmo quântico polinomial (Shor não se aplica).',
+    distractors: [
+      'Porque dependem da fatoração de inteiros compostos com módulos maiores que 4096 bits.',
+      'Porque oferecem segurança incondicional (information-theoretic) independente do poder computacional do atacante.',
+      'Porque reduzem o tamanho das chaves públicas e assinaturas para menos de 32 bytes.',
+      'Porque o algoritmo de Grover não oferece nenhum tipo de aceleração sobre problemas em reticulados.',
+    ],
+  },
+  {
+    id: 'cr-constant-time-side-channel',
+    category: 'cryptography',
+    prompt:
+      'Por que implementações criptográficas seguras evitam desvios condicionais (if) e acessos a tabelas em memória indexados por dados secretos?',
+    correctOption:
+      'Porque variações de tempo de execução, predição de desvios e acessos a linhas de cache L1 vazam bits da chave secreta por canais laterais, exigindo execução em tempo constante (constant-time).',
+    distractors: [
+      'Porque compiladores modernos proíbem instruções condicionais dentro de funções marcadas como inline.',
+      'Porque desvios condicionais alteram matematicamente o resultado da aritmética modular.',
+      'Porque acessos a tabelas em memória são vulneráveis exclusivamente em arquiteturas de 32 bits.',
+      'Porque código em tempo constante reduz pela metade o número de rodadas necessárias do AES.',
+    ],
+  },
+  {
+    id: 'cr-merkle-second-preimage',
+    category: 'cryptography',
+    prompt:
+      'Em uma Árvore de Merkle ingênua que aplica a mesma função hash a folhas e nós internos sem separação de domínio, qual vulnerabilidade estrutural pode ocorrer?',
+    correctOption:
+      'Um ataque de segunda pré-imagem (second-preimage): a concatenação de dois hashes filhos de um nó interno pode ser apresentada como dados de uma folha com a mesma raiz; mitiga-se com prefixos distintos (ex.: 0x00 folha, 0x01 nó interno).',
+    distractors: [
+      'Qualquer folha consegue alterar a raiz de Merkle sem recomputar os hashes até o topo.',
+      'A árvore perde deterministicamente a capacidade de provar inclusão de folhas em índices ímpares.',
+      'O atacante recupera a chave privada do autor da árvore a partir de dois caminhos de inclusão.',
+      'O comprimento das provas de inclusão passa de O(log n) para O(n²).',
+    ],
+  },
 ];
-
-function randInt(rng: () => number, min: number, max: number): number {
-  return min + Math.floor(rng() * (max - min + 1));
-}
 
 function pickOne<T>(rng: () => number, items: readonly T[]): T {
   const index = Math.min(items.length - 1, Math.floor(rng() * items.length));
@@ -461,198 +876,6 @@ function shuffleWithRng<T>(rng: () => number, items: readonly T[]): T[] {
     arr[j] = tmp;
   }
   return arr;
-}
-
-export function gcd(a: number, b: number): number {
-  let x = Math.abs(a);
-  let y = Math.abs(b);
-  while (y !== 0) {
-    const t = x % y;
-    x = y;
-    y = t;
-  }
-  return x;
-}
-
-export function mod(n: number, m: number): number {
-  return ((n % m) + m) % m;
-}
-
-export function modInverse(a: number, m: number): number {
-  let t = 0;
-  let newT = 1;
-  let r = m;
-  let newR = mod(a, m);
-
-  while (newR !== 0) {
-    const q = Math.floor(r / newR);
-    [t, newT] = [newT, t - q * newT];
-    [r, newR] = [newR, r - q * newR];
-  }
-  if (r !== 1) {
-    throw new Error(`No modular inverse for ${a} mod ${m}`);
-  }
-  return mod(t, m);
-}
-
-export function modPow(base: number, exp: number, modulus: number): number {
-  let result = 1;
-  let b = mod(base, modulus);
-  let e = exp;
-  while (e > 0) {
-    if (e % 2 === 1) {
-      result = (result * b) % modulus;
-    }
-    e = Math.floor(e / 2);
-    b = (b * b) % modulus;
-  }
-  return result;
-}
-
-export function generateIntegralExponentialChallenge(rng: () => number): ActiveChallenge {
-  const a = randInt(rng, 1, 3);
-  const b = randInt(rng, 1, 5);
-  const n = randInt(rng, 2, 5);
-  // ∫ (a x^2 + b x) e^x dx = (a x^2 + (b - 2a) x + (2a - b)) e^x
-  // I = [a n^2 + (b - 2a) n + (2a - b)] e^n - (2a - b) = A e^n + B
-  const A = a * n * n + (b - 2 * a) * n + (2 * a - b);
-  const aTerm = a === 1 ? 'x²' : `${a}x²`;
-  const bTerm = b === 1 ? 'x' : `${b}x`;
-
-  return {
-    id: `calc-exp-${a}-${b}-${n}`,
-    kind: 'numeric',
-    category: 'calculus',
-    prompt: `Resolva por partes: I = ∫[0 até ${n}] (${aTerm} + ${bTerm}) · eˣ dx. Escrevendo o resultado exato na forma I = A·e^${n} + B (com A e B inteiros), qual é o valor de A?`,
-    hint: 'Aplique integração por partes duas vezes (ou método tabular) e avalie nos limites 0 e n.',
-    expectedAnswer: String(A),
-  };
-}
-
-export function generateIntegralLogChallenge(rng: () => number): ActiveChallenge {
-  const c = randInt(rng, 1, 4);
-  const m = randInt(rng, 1, 3);
-  const k = randInt(rng, 2, 4);
-  // ∫[1..e^k] c x^m ln(x) dx = [c((m+1)k - 1) e^((m+1)k) + c] / (m+1)^2
-  const A = c * ((m + 1) * k - 1);
-  const B = c;
-  const answer = A - B;
-  const cPrefix = c === 1 ? '' : `${c}`;
-  const xPow = m === 1 ? 'x' : `x^${m}`;
-
-  return {
-    id: `calc-log-${c}-${m}-${k}`,
-    kind: 'numeric',
-    category: 'calculus',
-    prompt: `Resolva por partes: I = ∫[1 até e^${k}] ${cPrefix}${xPow}·ln(x) dx. Escrevendo na forma I = (A·e^${(m + 1) * k} + B) / ${(m + 1) * (m + 1)}, qual é o valor inteiro exato de A − B?`,
-    hint: 'Use u = ln(x) e dv = c·xᵐ dx.',
-    expectedAnswer: String(answer),
-  };
-}
-
-export function generateIntegralTrigChallenge(rng: () => number): ActiveChallenge {
-  const c = randInt(rng, 1, 5);
-  const k = randInt(rng, 2, 5);
-  // ∫[0..π] c x^2 cos(k x) dx = c · (2π (-1)^k) / k^2 => A = 2 c (-1)^k
-  const sign = k % 2 === 0 ? 1 : -1;
-  const A = 2 * c * sign;
-  const cPrefix = c === 1 ? '' : `${c}`;
-
-  return {
-    id: `calc-trig-${c}-${k}`,
-    kind: 'numeric',
-    category: 'calculus',
-    prompt: `Resolva por partes: I = ∫[0 até π] ${cPrefix}x²·cos(${k}x) dx. Escrevendo o resultado na forma I = (A·π) / ${k * k}, qual é o valor inteiro exato de A (incluindo o sinal)?`,
-    hint: 'Lembre-se de que sin(kπ) = 0 e cos(kπ) = (−1)^k para k inteiro.',
-    expectedAnswer: String(A),
-  };
-}
-
-export function generateRsaPrivateKeyChallenge(rng: () => number): ActiveChallenge {
-  const primes = [11, 13, 17, 19, 23];
-  const p = pickOne(rng, primes);
-  const qCandidates = primes.filter((x) => x !== p);
-  const q = pickOne(rng, qCandidates);
-  const phi = (p - 1) * (q - 1);
-  const eCandidates = [5, 7, 11, 13, 17, 19, 23].filter((e) => e < phi && gcd(e, phi) === 1);
-  const e = pickOne(rng, eCandidates);
-  const d = modInverse(e, phi);
-
-  return {
-    id: `crypto-rsa-${p}-${q}-${e}`,
-    kind: 'numeric',
-    category: 'cryptography',
-    prompt: `Em um sistema RSA com primos p = ${p}, q = ${q} e expoente público e = ${e}, calcule o expoente privado único d ∈ (1, φ(n)) tal que e·d ≡ 1 (mod φ(n)).`,
-    hint: 'Calcule φ(n) = (p−1)(q−1) e use o Algoritmo de Euclides Estendido.',
-    expectedAnswer: String(d),
-  };
-}
-
-const VALID_ECC_CASES: ReadonlyArray<{ p: number; a: number; b: number; x: number; y: number }> = [
-  { p: 17, a: 2, b: 2, x: 5, y: 1 },
-  { p: 17, a: 2, b: 2, x: 6, y: 3 },
-  { p: 17, a: 2, b: 2, x: 10, y: 6 },
-  { p: 19, a: 1, b: 6, x: 2, y: 4 },
-  { p: 23, a: 1, b: 1, x: 0, y: 1 },
-  { p: 23, a: 1, b: 1, x: 6, y: 4 },
-  { p: 29, a: 4, b: 20, x: 1, y: 5 },
-  { p: 29, a: 4, b: 20, x: 4, y: 19 },
-];
-
-export function generateEccPointDoublingChallenge(rng: () => number): ActiveChallenge {
-  const c = pickOne(rng, VALID_ECC_CASES);
-  const num = mod(3 * c.x * c.x + c.a, c.p);
-  const denInv = modInverse(2 * c.y, c.p);
-  const lambda = mod(num * denInv, c.p);
-  const x3 = mod(lambda * lambda - 2 * c.x, c.p);
-
-  return {
-    id: `crypto-ecc-${c.p}-${c.x}-${c.y}`,
-    kind: 'numeric',
-    category: 'cryptography',
-    prompt: `Na curva elíptica E: y² ≡ x³ + ${c.a}x + ${c.b} (mod ${c.p}), dado o ponto P = (${c.x}, ${c.y}) ∈ E, calcule a coordenada x₃ ∈ [0, ${c.p - 1}] do ponto dobro 2P.`,
-    hint: 'λ ≡ (3x₁² + a)·(2y₁)⁻¹ (mod p) e x₃ ≡ λ² − 2x₁ (mod p).',
-    expectedAnswer: String(x3),
-  };
-}
-
-export function generateShamirLagrangeChallenge(rng: () => number): ActiveChallenge {
-  const primes = [17, 19, 23, 29];
-  const p = pickOne(rng, primes);
-  const secret = randInt(rng, 2, p - 2);
-  const c1 = randInt(rng, 1, p - 1);
-  const c2 = randInt(rng, 1, p - 1);
-
-  const evalPoly = (x: number): number => mod(secret + c1 * x + c2 * x * x, p);
-  const y1 = evalPoly(1);
-  const y2 = evalPoly(2);
-  const y3 = evalPoly(3);
-
-  return {
-    id: `crypto-shamir-${p}-${y1}-${y2}-${y3}`,
-    kind: 'numeric',
-    category: 'cryptography',
-    prompt: `Em um esquema Shamir Secret Sharing (limiar 3-de-n) sobre 𝔽_${p}, um polinômio f(x) de grau 2 produz as shares (1, ${y1}), (2, ${y2}) e (3, ${y3}). Recupere o segredo f(0) ∈ [0, ${p - 1}].`,
-    hint: 'Use interpolação de Lagrange em x = 0: f(0) ≡ 3y₁ − 3y₂ + y₃ (mod p).',
-    expectedAnswer: String(secret),
-  };
-}
-
-export function generateFermatModExpChallenge(rng: () => number): ActiveChallenge {
-  const primes = [17, 19, 23, 29, 31];
-  const p = pickOne(rng, primes);
-  const a = randInt(rng, 3, p - 2);
-  const exp = randInt(rng, 500, 3999);
-  const answer = modPow(a, exp, p);
-
-  return {
-    id: `crypto-fermat-${a}-${exp}-${p}`,
-    kind: 'numeric',
-    category: 'cryptography',
-    prompt: `Usando o Pequeno Teorema de Fermat, calcule o resto exato de ${a}^${exp} mod ${p}.`,
-    hint: `Como ${p} é primo, a^(${p - 1}) ≡ 1 (mod ${p}); reduza o expoente módulo ${p - 1}.`,
-    expectedAnswer: String(answer),
-  };
 }
 
 export function generateConceptualChallenge(
@@ -677,7 +900,6 @@ export function generateConceptualChallenge(
 
   return {
     id: picked.id,
-    kind: 'choice',
     category: picked.category,
     prompt: picked.prompt,
     options,
@@ -685,36 +907,12 @@ export function generateConceptualChallenge(
   };
 }
 
-export function generateNumericChallenge(rng: () => number = Math.random): ActiveChallenge {
-  const generators = [
-    generateIntegralExponentialChallenge,
-    generateIntegralLogChallenge,
-    generateIntegralTrigChallenge,
-    generateRsaPrivateKeyChallenge,
-    generateEccPointDoublingChallenge,
-    generateShamirLagrangeChallenge,
-    generateFermatModExpChallenge,
-  ];
-  return pickOne(rng, generators)(rng);
-}
-
-/**
- * Generates a challenge for the requested unlock step:
- * - Step 0: always a hard conceptual question (Formal Verification, Blockchain, or Cryptography).
- * - Step 1: 70% conceptual (different category from Step 0) / 30% procedural math/crypto calculation.
- */
 export function generateStepChallenge(
-  stepIndex: number,
+  _stepIndex: number,
   rng: () => number = Math.random,
   excludeIds: readonly string[] = [],
   avoidCategory: ChallengeCategory | null = null,
 ): ActiveChallenge {
-  if (stepIndex === 0) {
-    return generateConceptualChallenge(rng, excludeIds, avoidCategory);
-  }
-  if (rng() < 0.3) {
-    return generateNumericChallenge(rng);
-  }
   return generateConceptualChallenge(rng, excludeIds, avoidCategory);
 }
 
@@ -723,13 +921,5 @@ export function verifyChallengeAnswer(challenge: ActiveChallenge, rawAnswer: str
   if (cleaned.length === 0) {
     return false;
   }
-  if (challenge.kind === 'choice') {
-    return cleaned === challenge.expectedAnswer;
-  }
-  // Numeric: normalize optional leading '+' or whitespace around sign.
-  const normalized = cleaned.replace(/\s+/g, '').replace(/^\+/, '');
-  if (!/^-?\d+$/.test(normalized)) {
-    return false;
-  }
-  return String(Number(normalized)) === challenge.expectedAnswer;
+  return cleaned === challenge.expectedAnswer;
 }

@@ -17,7 +17,6 @@ const VALID_CATEGORIES = new Set<ChallengeCategory>([
   'formal_verification',
   'blockchain',
   'cryptography',
-  'calculus',
 ]);
 
 export function createLockedUnlockState(): DisciplineUnlockState {
@@ -43,7 +42,6 @@ function sanitizeChallenge(raw: unknown): ActiveChallenge | null {
     typeof obj.id !== 'string' ||
     obj.id.length === 0 ||
     obj.id.length > 80 ||
-    (obj.kind !== 'choice' && obj.kind !== 'numeric') ||
     typeof obj.category !== 'string' ||
     !VALID_CATEGORIES.has(obj.category as ChallengeCategory) ||
     typeof obj.prompt !== 'string' ||
@@ -56,38 +54,28 @@ function sanitizeChallenge(raw: unknown): ActiveChallenge | null {
     return null;
   }
 
-  let options: string[] | undefined;
-  if (obj.kind === 'choice') {
-    if (!Array.isArray(obj.options) || obj.options.length < 2 || obj.options.length > 6) {
+  if (!Array.isArray(obj.options) || obj.options.length < 2 || obj.options.length > 6) {
+    return null;
+  }
+  const options: string[] = [];
+  for (const opt of obj.options) {
+    if (typeof opt !== 'string' || opt.length === 0 || opt.length > 400) {
       return null;
     }
-    options = [];
-    for (const opt of obj.options) {
-      if (typeof opt !== 'string' || opt.length === 0 || opt.length > 400) {
-        return null;
-      }
-      options.push(opt);
-    }
-    const idx = Number(obj.expectedAnswer);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) {
-      return null;
-    }
+    options.push(opt);
+  }
+  const idx = Number(obj.expectedAnswer);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) {
+    return null;
   }
 
-  const out: ActiveChallenge = {
+  return {
     id: obj.id,
-    kind: obj.kind,
     category: obj.category as ChallengeCategory,
     prompt: obj.prompt,
+    options,
     expectedAnswer: obj.expectedAnswer,
   };
-  if (typeof obj.hint === 'string' && obj.hint.length > 0 && obj.hint.length <= 240) {
-    out.hint = obj.hint;
-  }
-  if (options) {
-    out.options = options;
-  }
-  return out;
 }
 
 function sanitizeTimestamp(raw: unknown): number | null {

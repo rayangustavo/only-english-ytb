@@ -92,21 +92,13 @@ export interface ValidatedBackupData {
   metrics: ImmersionMetricsState;
 }
 
-export type ChallengeCategory =
-  | 'formal_verification'
-  | 'blockchain'
-  | 'cryptography'
-  | 'calculus';
-
-export type ChallengeKind = 'choice' | 'numeric';
+export type ChallengeCategory = 'formal_verification' | 'blockchain' | 'cryptography';
 
 export interface ActiveChallenge {
   id: string;
-  kind: ChallengeKind;
   category: ChallengeCategory;
   prompt: string;
-  hint?: string;
-  options?: string[];
+  options: string[];
   expectedAnswer: string;
 }
 

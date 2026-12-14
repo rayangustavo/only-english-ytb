@@ -163,7 +163,7 @@ describe('popup UI', () => {
       'challenging',
     );
     const step1 = store.getUnlockState().activeChallenge!;
-    expect(step1.kind).toBe('choice');
+    expect(step1.options).toHaveLength(5);
     const step1Id = step1.id;
 
     // Wrong option triggers 45s retry block
@@ -199,21 +199,16 @@ describe('popup UI', () => {
     (document.querySelector('button[data-action="submit-answer"]') as HTMLButtonElement).click();
     await flushMicrotasks();
 
-    // Now on Step 2/2
+    // Now on Step 2/2 (different conceptual category, always multiple choice)
     const step2 = store2.getUnlockState().activeChallenge!;
     expect(store2.getUnlockState().stepIndex).toBe(1);
-    if (step2.kind === 'choice') {
-      (
-        document.querySelector(
-          `button[data-option-index="${step2.expectedAnswer}"]`,
-        ) as HTMLButtonElement
-      ).click();
-    } else {
-      const input = document.querySelector(
-        'input[data-role="challenge-numeric-input"]',
-      ) as HTMLInputElement;
-      input.value = step2.expectedAnswer;
-    }
+    expect(step2.category).not.toBe(step1.category);
+    expect(step2.options).toHaveLength(5);
+    (
+      document.querySelector(
+        `button[data-option-index="${step2.expectedAnswer}"]`,
+      ) as HTMLButtonElement
+    ).click();
     (document.querySelector('button[data-action="submit-answer"]') as HTMLButtonElement).click();
     await flushMicrotasks();
 

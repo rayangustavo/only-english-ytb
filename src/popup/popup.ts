@@ -496,46 +496,30 @@ export async function initPopup(
       const promptBox = createEl(doc, 'div', 'oey-challenge-prompt', challenge.prompt);
       disciplineBody.append(metaRow, promptBox);
 
-      if (challenge.hint) {
-        const hintEl = createEl(doc, 'div', 'oey-challenge-hint', challenge.hint);
-        disciplineBody.append(hintEl);
-      }
-
       let selectedOptionIndex: number | null = null;
-      let numericInput: HTMLInputElement | null = null;
+      const optionsList = createEl(doc, 'div', 'oey-options-list');
+      const optionButtons: HTMLButtonElement[] = [];
 
-      if (challenge.kind === 'choice' && challenge.options) {
-        const optionsList = createEl(doc, 'div', 'oey-options-list');
-        const optionButtons: HTMLButtonElement[] = [];
-
-        challenge.options.forEach((optText, idx) => {
-          const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
-          const optBtn = createEl(doc, 'button', 'oey-option-btn', `${letter}) ${optText}`);
-          optBtn.type = 'button';
-          optBtn.dataset.optionIndex = String(idx);
-          optBtn.setAttribute('aria-pressed', 'false');
-          optBtn.addEventListener('click', () => {
-            selectedOptionIndex = idx;
-            for (let i = 0; i < optionButtons.length; i++) {
-              const btn = optionButtons[i]!;
-              const isSelected = i === idx;
-              btn.classList.toggle('oey-option-btn--selected', isSelected);
-              btn.setAttribute('aria-pressed', String(isSelected));
-            }
-          });
-          optionButtons.push(optBtn);
-          optionsList.append(optBtn);
+      challenge.options.forEach((optText, idx) => {
+        const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
+        const optBtn = createEl(doc, 'button', 'oey-option-btn', `${letter}) ${optText}`);
+        optBtn.type = 'button';
+        optBtn.dataset.optionIndex = String(idx);
+        optBtn.setAttribute('aria-pressed', 'false');
+        optBtn.addEventListener('click', () => {
+          selectedOptionIndex = idx;
+          for (let i = 0; i < optionButtons.length; i++) {
+            const btn = optionButtons[i]!;
+            const isSelected = i === idx;
+            btn.classList.toggle('oey-option-btn--selected', isSelected);
+            btn.setAttribute('aria-pressed', String(isSelected));
+          }
         });
+        optionButtons.push(optBtn);
+        optionsList.append(optBtn);
+      });
 
-        disciplineBody.append(optionsList);
-      } else {
-        numericInput = createEl(doc, 'input', 'oey-challenge-input');
-        numericInput.type = 'text';
-        numericInput.inputMode = 'numeric';
-        numericInput.placeholder = 'Digite a resposta inteira exata...';
-        numericInput.dataset.role = 'challenge-numeric-input';
-        disciplineBody.append(numericInput);
-      }
+      disciplineBody.append(optionsList);
 
       const submitBtn = createEl(
         doc,
@@ -548,24 +532,19 @@ export async function initPopup(
       activeSubmitBtn = submitBtn;
 
       const handleSubmit = (): void => {
-        const answer =
-          challenge.kind === 'choice'
-            ? selectedOptionIndex === null
-              ? ''
-              : String(selectedOptionIndex)
-            : (numericInput?.value ?? '');
-
-        if (answer.trim().length === 0) {
-          disciplineFeedbackText =
-            challenge.kind === 'choice'
-              ? 'Selecione uma alternativa antes de verificar.'
-              : 'Informe uma resposta inteira antes de verificar.';
+        if (selectedOptionIndex === null) {
+          disciplineFeedbackText = 'Selecione uma alternativa antes de verificar.';
           disciplineFeedbackIsError = true;
           renderDiscipline(true);
           return;
         }
 
-        const result = submitChallengeAnswer(store.getUnlockState(), answer, nowMs(), rng);
+        const result = submitChallengeAnswer(
+          store.getUnlockState(),
+          String(selectedOptionIndex),
+          nowMs(),
+          rng,
+        );
         if (result.status === 'retry_blocked') {
           disciplineFeedbackText = 'Aguarde o fim da penalidade antes de tentar novamente.';
           disciplineFeedbackIsError = true;
@@ -593,14 +572,6 @@ export async function initPopup(
       };
 
       submitBtn.addEventListener('click', handleSubmit);
-      if (numericInput) {
-        numericInput.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            handleSubmit();
-          }
-        });
-      }
 
       const retryHintEl = createEl(doc, 'div', 'oey-discipline-retry');
       retryHintEl.hidden = true;

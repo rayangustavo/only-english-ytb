@@ -234,12 +234,6 @@ body {
   white-space: pre-wrap;
 }
 
-.oey-challenge-hint {
-  font-size: 11px;
-  color: #aaaaaa;
-  line-height: 1.4;
-}
-
 .oey-options-list {
   display: flex;
   flex-direction: column;
@@ -270,22 +264,6 @@ body {
   border-color: #3ea6ff;
   background: rgba(62, 166, 255, 0.16);
   color: #ffffff;
-}
-
-.oey-challenge-input {
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 7px;
-  border: 1px solid #2e2e2e;
-  background: #0f0f0f;
-  color: #f1f1f1;
-  font-size: 13px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  outline: none;
-}
-
-.oey-challenge-input:focus {
-  border-color: #3ea6ff;
 }
 
 .oey-discipline-btn {
