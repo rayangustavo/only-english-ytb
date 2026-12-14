@@ -92,6 +92,43 @@ export interface ValidatedBackupData {
   metrics: ImmersionMetricsState;
 }
 
+export type ChallengeCategory =
+  | 'formal_verification'
+  | 'blockchain'
+  | 'cryptography'
+  | 'calculus';
+
+export type ChallengeKind = 'choice' | 'numeric';
+
+export interface ActiveChallenge {
+  id: string;
+  kind: ChallengeKind;
+  category: ChallengeCategory;
+  prompt: string;
+  hint?: string;
+  options?: string[];
+  expectedAnswer: string;
+}
+
+export type DisciplinePhase =
+  | 'locked'
+  | 'challenging'
+  | 'cooling_off'
+  | 'ready_to_confirm'
+  | 'temp_paused';
+
+export interface DisciplineUnlockState {
+  stepIndex: number;
+  totalSteps: number;
+  activeChallenge: ActiveChallenge | null;
+  lastCategory: ChallengeCategory | null;
+  failedAttempts: number;
+  retryBlockedUntil: number | null;
+  unlockReadyAt: number | null;
+  unlockConfirmExpiresAt: number | null;
+  pausedUntil: number | null;
+}
+
 export type HomeMetricOutcome = 'english' | 'non_english';
 
 export interface DailyImmersionBucket {

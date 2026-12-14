@@ -1,4 +1,5 @@
 import { BACKUP_FORMAT, BACKUP_VERSION } from '../core/backup';
+import { createLockedUnlockState, sanitizeUnlockState } from '../core/discipline';
 import { DEFAULT_FILTER_POLICY } from '../core/filter';
 import { normalizeChannelKey } from '../core/language';
 import {
@@ -8,6 +9,7 @@ import {
 } from '../core/metrics';
 import type {
   ClassificationResult,
+  DisciplineUnlockState,
   FilterPolicy,
   HomeMetricOutcome,
   ImmersionMetricsState,
@@ -26,6 +28,7 @@ export const ENGLISH_HITS_STORAGE_KEY = 'oey_en_channel_hits_v1';
 export const TOPIC_CACHE_STORAGE_KEY = 'oey_topic_cache_v1';
 export const METRICS_STORAGE_KEY = 'oey_daily_metrics_v1';
 export const RECENT_REPLACEMENTS_STORAGE_KEY = 'oey_recent_replacements_v1';
+export const UNLOCK_STATE_STORAGE_KEY = 'oey_unlock_state_v1';
 
 export const DEFAULT_MAX_CACHE_ENTRIES = 2000;
 export const DEFAULT_FLUSH_DELAY_MS = 500;
@@ -376,6 +379,7 @@ export class LocalStore {
   private topicCache = new Map<string, CachedTopicEntry>();
   private recentReplacements = new Map<string, RecentReplacementEntry>();
   private metrics: ImmersionMetricsState = createEmptyMetricsState();
+  private unlockState: DisciplineUnlockState = createLockedUnlockState();
   private dirtySettings = false;
   private dirtyCache = false;
   private dirtyStrikes = false;
@@ -383,6 +387,7 @@ export class LocalStore {
   private dirtyTopics = false;
   private dirtyRecentReplacements = false;
   private dirtyMetrics = false;
+  private dirtyUnlockState = false;
   private selfEchoPending = new Map<string, number>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -412,6 +417,7 @@ export class LocalStore {
       TOPIC_CACHE_STORAGE_KEY,
       RECENT_REPLACEMENTS_STORAGE_KEY,
       METRICS_STORAGE_KEY,
+      UNLOCK_STATE_STORAGE_KEY,
     ]);
     this.settings = sanitizeSettings(stored[SETTINGS_STORAGE_KEY]);
     this.cache = sanitizeCache(stored[CACHE_STORAGE_KEY], this.maxCacheEntries);
@@ -420,6 +426,7 @@ export class LocalStore {
     this.topicCache = sanitizeTopicCache(stored[TOPIC_CACHE_STORAGE_KEY]);
     this.recentReplacements = sanitizeRecentReplacements(stored[RECENT_REPLACEMENTS_STORAGE_KEY]);
     this.metrics = sanitizeMetricsState(stored[METRICS_STORAGE_KEY]);
+    this.unlockState = sanitizeUnlockState(stored[UNLOCK_STATE_STORAGE_KEY]);
     this.dirtySettings = false;
     this.dirtyCache = false;
     this.dirtyStrikes = false;
@@ -427,6 +434,7 @@ export class LocalStore {
     this.dirtyTopics = false;
     this.dirtyRecentReplacements = false;
     this.dirtyMetrics = false;
+    this.dirtyUnlockState = false;
     return {
       settings: this.settings,
       cache: this.cache,
@@ -440,6 +448,7 @@ export class LocalStore {
     learnedChanged: boolean;
     topicsChanged: boolean;
     metricsChanged: boolean;
+    unlockStateChanged: boolean;
   } {
     let settingsChanged = false;
     let cacheChanged = false;
@@ -447,6 +456,7 @@ export class LocalStore {
     let learnedChanged = false;
     let topicsChanged = false;
     let metricsChanged = false;
+    let unlockStateChanged = false;
     const now = Date.now();
 
     const isSelfEcho = (key: string): boolean => {
@@ -514,6 +524,12 @@ export class LocalStore {
         metricsChanged = true;
       }
     }
+    if (UNLOCK_STATE_STORAGE_KEY in changes) {
+      this.selfEchoPending.delete(UNLOCK_STATE_STORAGE_KEY);
+      this.unlockState = sanitizeUnlockState(changes[UNLOCK_STATE_STORAGE_KEY]?.newValue);
+      this.dirtyUnlockState = false;
+      unlockStateChanged = true;
+    }
 
     return {
       settingsChanged,
@@ -522,6 +538,7 @@ export class LocalStore {
       learnedChanged,
       topicsChanged,
       metricsChanged,
+      unlockStateChanged,
     };
   }
 
@@ -723,6 +740,16 @@ export class LocalStore {
     await this.scheduleFlush();
   }
 
+  getUnlockState(): DisciplineUnlockState {
+    return this.unlockState;
+  }
+
+  async saveUnlockState(next: DisciplineUnlockState): Promise<void> {
+    this.unlockState = sanitizeUnlockState(next);
+    this.dirtyUnlockState = true;
+    await this.flush();
+  }
+
   exportBackup(nowMs = Date.now()): LocalBackupPayloadV1 {
     return {
       format: BACKUP_FORMAT,
@@ -737,7 +764,11 @@ export class LocalStore {
   }
 
   async importBackup(data: ValidatedBackupData): Promise<void> {
-    this.settings = sanitizeSettings(data.settings);
+    // Never allow a backup file to bypass the discipline lock by setting enabled: false.
+    this.settings = sanitizeSettings({
+      ...data.settings,
+      enabled: true,
+    });
     this.englishChannelHits = sanitizeChannelVideoMap(data.englishChannelHits);
     this.metrics = sanitizeMetricsState(data.metrics);
 
@@ -1014,7 +1045,8 @@ export class LocalStore {
       !this.dirtyEnglishHits &&
       !this.dirtyTopics &&
       !this.dirtyRecentReplacements &&
-      !this.dirtyMetrics
+      !this.dirtyMetrics &&
+      !this.dirtyUnlockState
     ) {
       return;
     }
@@ -1049,6 +1081,10 @@ export class LocalStore {
     if (this.dirtyMetrics) {
       updates[METRICS_STORAGE_KEY] = this.metrics;
       this.dirtyMetrics = false;
+    }
+    if (this.dirtyUnlockState) {
+      updates[UNLOCK_STATE_STORAGE_KEY] = this.unlockState;
+      this.dirtyUnlockState = false;
     }
 
     const flushTs = Date.now();

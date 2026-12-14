@@ -4,6 +4,7 @@ import {
   LocalStore,
   METRICS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
+  UNLOCK_STATE_STORAGE_KEY,
   type StorageBackend,
 } from '../../src/storage/local-store';
 
@@ -346,5 +347,49 @@ describe('LocalStore', () => {
     expect(restored.getSettings().blockedChannelIds).toEqual(['@canalbr']);
     expect(restored.getLearnedEnglishChannels()).toEqual(['@fireship']);
     expect(restored.getMetricsState().days).toHaveLength(1);
+  });
+
+  it('persists discipline unlock state and prevents backup import from disabling the filter', async () => {
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
+    await store.load();
+
+    const unlockUntil = 1_800_000_000_000;
+    await store.saveUnlockState({
+      ...store.getUnlockState(),
+      pausedUntil: unlockUntil,
+    });
+
+    const reloaded = new LocalStore(backend, { maxCacheEntries: 10, flushDelayMs: 0 });
+    await reloaded.load();
+    expect(reloaded.getUnlockState().pausedUntil).toBe(unlockUntil);
+
+    await reloaded.importBackup({
+      settings: {
+        ...reloaded.getSettings(),
+        enabled: false,
+      },
+      englishChannelHits: {},
+      metrics: { days: [], seenTodayDate: null, seenTodayVideoIds: [] },
+    });
+    expect(reloaded.getSettings().enabled).toBe(true);
+
+    const diff = reloaded.applyExternalChanges({
+      [UNLOCK_STATE_STORAGE_KEY]: {
+        newValue: {
+          stepIndex: 0,
+          totalSteps: 2,
+          activeChallenge: null,
+          lastCategory: null,
+          failedAttempts: 0,
+          retryBlockedUntil: null,
+          unlockReadyAt: null,
+          unlockConfirmExpiresAt: null,
+          pausedUntil: null,
+        },
+      },
+    });
+    expect(diff.unlockStateChanged).toBe(true);
+    expect(reloaded.getUnlockState().pausedUntil).toBeNull();
   });
 });
