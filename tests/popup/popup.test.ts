@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
+import { COOLING_OFF_MS, WRONG_ANSWER_PENALTY_MS } from '../../src/core/discipline';
 import { initPopup } from '../../src/popup/popup';
 import {
   LocalStore,
@@ -98,7 +99,7 @@ describe('popup UI', () => {
     expect(document.querySelectorAll('.oey-chart-slot')).toHaveLength(14);
   });
 
-  it('persists toggle changes and updates status badge', async () => {
+  it('persists auxiliary toggle changes without exposing a direct disable switch', async () => {
     const { backend } = createMemoryBackend();
     const store = new LocalStore(backend, { flushDelayMs: 0 });
 
@@ -106,10 +107,8 @@ describe('popup UI', () => {
 
     const statusPill = document.querySelector('.oey-status-pill') as HTMLElement;
     expect(statusPill.textContent).toBe('Ativo');
+    expect(document.querySelector('input[data-setting="enabled"]')).toBeNull();
 
-    const enabledToggle = document.querySelector(
-      'input[data-setting="enabled"]',
-    ) as HTMLInputElement;
     const inlineToggle = document.querySelector(
       'input[data-setting="enableInlineReplacements"]',
     ) as HTMLInputElement;
@@ -120,15 +119,9 @@ describe('popup UI', () => {
       'input[data-setting="autoSkipNonEnglishShorts"]',
     ) as HTMLInputElement;
 
-    expect(enabledToggle.checked).toBe(true);
     expect(inlineToggle.checked).toBe(true);
     expect(audioToggle.checked).toBe(true);
     expect(shortsToggle.checked).toBe(false);
-
-    enabledToggle.checked = false;
-    enabledToggle.dispatchEvent(new Event('change'));
-    await flushMicrotasks();
-    expect(statusPill.textContent).toBe('Pausado');
 
     inlineToggle.checked = false;
     inlineToggle.dispatchEvent(new Event('change'));
@@ -144,10 +137,122 @@ describe('popup UI', () => {
 
     const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
     await reloaded.load();
-    expect(reloaded.getSettings().enabled).toBe(false);
+    expect(reloaded.getSettings().enabled).toBe(true);
     expect(reloaded.getSettings().enableInlineReplacements).toBe(false);
     expect(reloaded.getSettings().forceOriginalEnglishAudio).toBe(false);
     expect(reloaded.getSettings().autoSkipNonEnglishShorts).toBe(true);
+  });
+
+  it('enforces Discipline Mode challenge, retry penalty, anti-reroll persistence, cooling-off, and temporary pause', async () => {
+    let now = 1_700_000_000_000;
+    const { backend } = createMemoryBackend();
+    const store = new LocalStore(backend, { flushDelayMs: 0 });
+
+    await initPopup(document, store, () => now, { rng: () => 0.1 });
+
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
+      'locked',
+    );
+
+    // Start challenge -> Step 1/2 (conceptual multiple choice)
+    (document.querySelector('button[data-action="start-unlock"]') as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
+      'challenging',
+    );
+    const step1 = store.getUnlockState().activeChallenge!;
+    expect(step1.kind).toBe('choice');
+    const step1Id = step1.id;
+
+    // Wrong option triggers 45s retry block
+    const wrongIdx = step1.expectedAnswer === '0' ? '1' : '0';
+    (
+      document.querySelector(`button[data-option-index="${wrongIdx}"]`) as HTMLButtonElement
+    ).click();
+    (document.querySelector('button[data-action="submit-answer"]') as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    expect(
+      (document.querySelector('button[data-action="submit-answer"]') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(document.querySelector('.oey-discipline-feedback')?.textContent).toContain('45s');
+
+    // Reopening the popup keeps the exact same challenge (no reroll)
+    mountRoot();
+    const reopenedStore = new LocalStore(backend, { flushDelayMs: 0 });
+    await initPopup(document, reopenedStore, () => now, { rng: () => 0.9 });
+    expect(reopenedStore.getUnlockState().activeChallenge?.id).toBe(step1Id);
+
+    // Advance past retry penalty and answer Step 1 correctly
+    now += WRONG_ANSWER_PENALTY_MS + 1000;
+    mountRoot();
+    const store2 = new LocalStore(backend, { flushDelayMs: 0 });
+    await initPopup(document, store2, () => now, { rng: () => 0.2 });
+
+    (
+      document.querySelector(
+        `button[data-option-index="${step1.expectedAnswer}"]`,
+      ) as HTMLButtonElement
+    ).click();
+    (document.querySelector('button[data-action="submit-answer"]') as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    // Now on Step 2/2
+    const step2 = store2.getUnlockState().activeChallenge!;
+    expect(store2.getUnlockState().stepIndex).toBe(1);
+    if (step2.kind === 'choice') {
+      (
+        document.querySelector(
+          `button[data-option-index="${step2.expectedAnswer}"]`,
+        ) as HTMLButtonElement
+      ).click();
+    } else {
+      const input = document.querySelector(
+        'input[data-role="challenge-numeric-input"]',
+      ) as HTMLInputElement;
+      input.value = step2.expectedAnswer;
+    }
+    (document.querySelector('button[data-action="submit-answer"]') as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    // Cooling-off started -> filter remains active
+    expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
+      'cooling_off',
+    );
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect(document.querySelector('[data-role="discipline-countdown"]')?.textContent).toBe('08:00');
+
+    // Advance past 8 min cooling-off -> ready_to_confirm
+    now += COOLING_OFF_MS + 1000;
+    mountRoot();
+    const store3 = new LocalStore(backend, { flushDelayMs: 0 });
+    await initPopup(document, store3, () => now);
+
+    expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
+      'ready_to_confirm',
+    );
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+
+    // Confirm temporary 30-min pause
+    (document.querySelector('button[data-action="confirm-pause"]') as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
+      'temp_paused',
+    );
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Pausado');
+    expect(document.querySelector('[data-role="discipline-countdown"]')?.textContent).toBe('30:00');
+
+    // 1-click relock immediately restores active state
+    (document.querySelector('button[data-action="relock-now"]') as HTMLButtonElement).click();
+    await flushMicrotasks();
+
+    expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
+      'locked',
+    );
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
   });
 
   it('switches channel tabs, filters by search query, and removes channels from each list', async () => {
@@ -427,7 +532,8 @@ describe('popup UI', () => {
 
     expect(feedback.textContent).toBe('Backup importado com sucesso.');
     expect(feedback.classList.contains('oey-feedback--error')).toBe(false);
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Pausado');
+    // Backup import must never bypass Discipline Mode lock even if JSON had enabled: false.
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
     expect(
       (
         document.querySelector(
@@ -444,7 +550,7 @@ describe('popup UI', () => {
 
     const reloaded = new LocalStore(targetBackend, { flushDelayMs: 0 });
     await reloaded.load();
-    expect(reloaded.getSettings().enabled).toBe(false);
+    expect(reloaded.getSettings().enabled).toBe(true);
     expect(reloaded.getSettings().autoSkipNonEnglishShorts).toBe(true);
     expect(reloaded.getSettings().allowedChannelIds).toEqual(['@veritasium']);
     expect(reloaded.getSettings().blockedChannelIds).toEqual(['@canalbr']);

@@ -42,7 +42,7 @@ Manifest V3 content scripts execute in an `ISOLATED` world that shares the DOM w
 
 - **`MAIN` world (`src/content/main-bridge.ts`):** Minimal script declared in `manifest.json` with `"world": "MAIN"`. It has no access to Chrome extension APIs (`chrome.storage`). On document readiness and `yt-navigate-finish` (plus bounded player-ready retries), it reads already-loaded player response fields and posts minimal sanitized DTOs via `window.postMessage`. It also accepts validated commands from the `ISOLATED` world to switch an auto-dubbed English video back to its original English audio track (`OEY_FORCE_ORIGINAL_AUDIO_V1`, once per `videoId`) and to dispatch native SPA `yt-navigate` transitions for inline replacement card clicks (`OEY_NAVIGATE_VIDEO_V1`).
 - **`ISOLATED` world (`src/content/controller.ts`):** Owns DOM observation, card extraction, classification, filtering, UI indicators, daily Homepage immersion metrics, live `chrome.storage.onChanged` synchronization, and `chrome.storage.local` persistence. Validates every message received from the `MAIN` world before processing.
-- **Toolbar Popup (`src/popup/popup.html`, `popup.css`, `popup.ts`):** Minimal MV3 action popup built with pure DOM APIs (`document.createElement` / `textContent`, zero `innerHTML`, zero `fetch`) reading/writing `chrome.storage.local` via `LocalStore` to manage toggles, channel lists (`blockedChannelIds`, `allowedChannelIds`, learned English channels), cache maintenance, and 30-day local Homepage immersion metrics.
+- **Toolbar Popup (`src/popup/popup.html`, `popup.css`, `popup.ts`):** Minimal MV3 action popup built with pure DOM APIs (`document.createElement` / `textContent`, zero `innerHTML`, zero `fetch`) reading/writing `chrome.storage.local` via `LocalStore` to manage the Discipline Mode unlock flow (`src/core/challenges.ts`, `src/core/discipline.ts`, `oey_unlock_state_v1`), auxiliary toggles, channel lists (`blockedChannelIds`, `allowedChannelIds`, learned English channels), cache maintenance, and 30-day local Homepage immersion metrics.
 
 ---
 
@@ -149,7 +149,7 @@ Normalize BCP-47 primary language subtag (lowercased, split on `-` or `_`):
    - After initial commit, a strict monotonic DOM-order frontier ensures newly loaded scroll cards only appear below already-visible cards, preventing layout shifts and position jumps across Homepage, Subscriptions, Search, Channel feeds, and Watch `#related`.
    - On Homepage (`/`) and Watch right sidebar (`#related`), audio-verified analogous English replacement cards (`replacement-engine.ts` + `inline-cards.ts`) are mounted once before reveal in locked positions (auto-detecting flex vs. CSS Grid on Homepage, compact `168×94` horizontal cards on `#related`), with 48 h anti-repetition rotation and native SPA `yt-navigate` left-click transitions.
    - Empty Shorts shelves collapse automatically once all their cards resolve hidden.
-   - A minimal bottom-right `"EN"` badge (showing no hidden-video counters) reveals `"Allow channel"` and `"Pause on page"` / `"Resume"` on hover or click (`Alt+Shift+E` shortcut also toggles `html.oey-paused` reversibly without reload).
+   - No floating on-page toggle badge or keyboard pause shortcut is injected; effective filter state is controlled strictly by `isFilterEffectivelyEnabled(unlockState, now)` (`oey_unlock_state_v1`) with automatic relock when `pausedUntil` expires.
 
 2. **Opened Watch Page (`/watch?v=...`) and Opened Shorts (`/shorts/<id>`):**
    - Receive the already-loaded `PlayerResponse` DTO from `main-bridge.ts`.
@@ -157,7 +157,7 @@ Normalize BCP-47 primary language subtag (lowercased, split on `-` or `_`):
    - If the active video is classified as `english` (or its channel is allowlisted): show normally.
    - If classified as `portuguese`, `other`, or `unknown` under `strict` mode:
      - Pause `<video>` playback locally.
-     - Render a non-destructive local veil over the player container displaying the classification result and signal source (e.g., `Hidden: Portuguese (audio_track_original)` or `Hidden: Unknown (no audio metadata)`), plus a one-click `"Show this video"` session override so the user retains control.
+     - Render a non-destructive local veil over the player container displaying the classification result and signal source (e.g., `Hidden: Portuguese (audio_track_original)` or `Hidden: Unknown (no audio metadata)`), a `"Hide this channel"` action when `channelId` is known, and guidance pointing to the toolbar popup's Discipline Mode unlock flow (no one-click `"Show this video"` bypass).
 
 ### Channel Exception Readiness
 

@@ -179,6 +179,221 @@ body {
   background: #1f1f1f;
 }
 
+.oey-discipline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oey-discipline-heading {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f1f1;
+}
+
+.oey-discipline-text {
+  margin: 0;
+  font-size: 12px;
+  color: #aaaaaa;
+  line-height: 1.45;
+}
+
+.oey-challenge-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.oey-challenge-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(62, 166, 255, 0.16);
+  color: #3ea6ff;
+  border: 1px solid rgba(62, 166, 255, 0.4);
+}
+
+.oey-challenge-category {
+  font-size: 11px;
+  font-weight: 600;
+  color: #aaaaaa;
+}
+
+.oey-challenge-prompt {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #111111;
+  border: 1px solid #2b2b2b;
+  color: #f1f1f1;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.oey-challenge-hint {
+  font-size: 11px;
+  color: #aaaaaa;
+  line-height: 1.4;
+}
+
+.oey-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.oey-option-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid #2a2a2a;
+  background: #121212;
+  color: #e4e4e4;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.oey-option-btn:hover {
+  border-color: #4a4a4a;
+  background: #1a1a1a;
+}
+
+.oey-option-btn--selected {
+  border-color: #3ea6ff;
+  background: rgba(62, 166, 255, 0.16);
+  color: #ffffff;
+}
+
+.oey-challenge-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid #2e2e2e;
+  background: #0f0f0f;
+  color: #f1f1f1;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+}
+
+.oey-challenge-input:focus {
+  border-color: #3ea6ff;
+}
+
+.oey-discipline-btn {
+  appearance: none;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid #333333;
+  background: #141414;
+  color: #f1f1f1;
+  text-align: center;
+}
+
+.oey-discipline-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.oey-discipline-btn--subtle {
+  border-color: #2f2f2f;
+  background: #121212;
+  color: #c8c8c8;
+}
+
+.oey-discipline-btn--subtle:hover:not(:disabled) {
+  border-color: #4a4a4a;
+  color: #f1f1f1;
+}
+
+.oey-discipline-btn--primary {
+  border-color: rgba(62, 166, 255, 0.55);
+  background: rgba(62, 166, 255, 0.16);
+  color: #3ea6ff;
+}
+
+.oey-discipline-btn--primary:hover:not(:disabled) {
+  background: rgba(62, 166, 255, 0.25);
+  border-color: #3ea6ff;
+}
+
+.oey-discipline-btn--safe {
+  border-color: rgba(43, 166, 64, 0.55);
+  background: rgba(43, 166, 64, 0.16);
+  color: #2ba640;
+}
+
+.oey-discipline-btn--safe:hover:not(:disabled) {
+  background: rgba(43, 166, 64, 0.26);
+  border-color: #2ba640;
+}
+
+.oey-discipline-btn--warn {
+  border-color: rgba(255, 167, 38, 0.55);
+  background: rgba(255, 167, 38, 0.14);
+  color: #ffb74d;
+}
+
+.oey-discipline-btn--warn:hover:not(:disabled) {
+  background: rgba(255, 167, 38, 0.24);
+  border-color: #ffb74d;
+}
+
+.oey-discipline-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.oey-countdown {
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  color: #3ea6ff;
+  text-align: center;
+  padding: 4px 0;
+}
+
+.oey-countdown--paused {
+  color: #ffb74d;
+}
+
+.oey-discipline-retry {
+  font-size: 11px;
+  color: #ffb74d;
+}
+
+.oey-discipline-retry[hidden] {
+  display: none;
+}
+
+.oey-discipline-feedback {
+  font-size: 11.5px;
+  color: #2ba640;
+  line-height: 1.4;
+}
+
+.oey-discipline-feedback--error {
+  color: #ff6b6b;
+}
+
+.oey-discipline-feedback[hidden] {
+  display: none;
+}
+
 .oey-toggle-list {
   display: flex;
   flex-direction: column;

@@ -59,7 +59,7 @@ Because `main-bridge.ts` runs in the `MAIN` world alongside YouTube's own script
 ## DOM and XSS Safety
 
 - Never assign untrusted strings to `innerHTML`, `outerHTML`, `insertAdjacentHTML`, or `document.write`.
-- Construct all injected UI (player veil, status pill, inline replacement cards, skeletons) and the toolbar popup (`src/popup/popup.ts`) exclusively via `document.createElement`, `textContent`, static CSS classes, and DOM event listeners.
+- Construct all injected UI (player veil, inline replacement cards, skeletons) and the toolbar popup (`src/popup/popup.ts`) exclusively via `document.createElement`, `textContent`, static CSS classes, and DOM event listeners.
 - Do not interpolate YouTube titles, channel names, or `displayName` strings into HTML or CSS selectors.
 
 ---
@@ -75,6 +75,7 @@ If `chrome.storage.local` is used:
   - `oey_topic_cache_v1`: 12 h English replacement candidate cache (max 40 topic buckets, max 15 candidates each, avatar URLs restricted to `yt3.ggpht.com` / `yt3.googleusercontent.com`).
   - `oey_recent_replacements_v1`: bounded LRU replacement rotation history (max 120 `videoId`s; 48 h shown TTL).
   - `oey_daily_metrics_v1`: rolling 30-day daily Homepage English vs. non-English counts plus today's deduplication IDs (max 500 `videoId`s).
+  - `oey_unlock_state_v1`: Discipline Mode unlock state machine (active persisted challenge, step index, failed-attempt counter, 45 s retry cooldown timestamp, 8 min cooling-off timestamp, 10 min confirmation window, and 30 min temporary pause expiration timestamp). Excluded from JSON backup/restore; backup imports always keep `enabled: true` so importing a file cannot bypass the lock.
 - **Local JSON backup/restore:** Export generates a local `Blob` download (`only-english-ytb-backup-YYYY-MM-DD.json`) containing only settings, learned English channel hits, and daily metrics (excluding caches). Import enforces a `512 KB` size cap, strict format/version validation, and full channel/metric sanitization.
 - **Never store:** Cookies, authentication headers, personal account identifiers, or user watch history.
 - **Bounded footprint:** Enforce a strict maximum cache entry count (e.g., 2,000 entries with oldest-first eviction) so local storage cannot grow unbounded or hit quota limits.

@@ -1,26 +1,44 @@
 import { parseAndValidateBackup, serializeBackup } from '../core/backup';
+import { CATEGORY_LABELS } from '../core/challenges';
+import {
+  CONFIRM_WINDOW_MS,
+  cancelOrRelock,
+  confirmTemporaryPause,
+  getDisciplinePhase,
+  isFilterEffectivelyEnabled,
+  startUnlockChallenge,
+  submitChallengeAnswer,
+} from '../core/discipline';
 import { normalizeChannelKey } from '../core/language';
 import { computeImmersionSummary, toLocalDateKey } from '../core/metrics';
-import type { FilterPolicy } from '../core/types';
+import type { DisciplinePhase, FilterPolicy } from '../core/types';
 import { LocalStore } from '../storage/local-store';
 
 type ChannelTab = 'blocked' | 'allowed' | 'learned';
 type BooleanSettingKey =
-  | 'enabled'
   | 'enableInlineReplacements'
   | 'forceOriginalEnglishAudio'
   | 'autoSkipNonEnglishShorts';
 
 export interface PopupInitOptions {
   onExportDownload?: (filename: string, json: string) => void;
+  rng?: () => number;
 }
 
 const TOGGLE_ITEMS: ReadonlyArray<{ key: BooleanSettingKey; label: string }> = [
-  { key: 'enabled', label: 'Filtro ativo' },
   { key: 'enableInlineReplacements', label: 'Substituições inline em inglês' },
   { key: 'forceOriginalEnglishAudio', label: 'Forçar áudio original (anti auto-dub)' },
   { key: 'autoSkipNonEnglishShorts', label: 'Pular Shorts não-inglês automaticamente' },
 ];
+
+const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
+
+function formatCountdown(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
 
 const TAB_ITEMS: ReadonlyArray<{ id: ChannelTab; label: string }> = [
   { id: 'blocked', label: 'Bloqueados' },
@@ -63,6 +81,14 @@ export async function initPopup(
   let channelFeedbackIsError = false;
   let feedbackText = '';
   let feedbackIsError = false;
+  let disciplineFeedbackText = '';
+  let disciplineFeedbackIsError = false;
+  let lastRenderedPhase: DisciplinePhase | null = null;
+  let lastRenderedChallengeKey = '';
+  let activeCountdownEl: HTMLElement | null = null;
+  let activeSubmitBtn: HTMLButtonElement | null = null;
+  let activeRetryHintEl: HTMLElement | null = null;
+  const rng = options?.rng ?? Math.random;
 
   root.replaceChildren();
 
@@ -91,6 +117,12 @@ export async function initPopup(
 
   const chart = createEl(doc, 'div', 'oey-chart');
   immersionCard.append(immersionLabel, immersionHeadline, progressTrack, immersionMeta, chart);
+
+  // Discipline Mode Card
+  const disciplineCard = createEl(doc, 'section', 'oey-card oey-discipline-card');
+  const disciplineLabel = createEl(doc, 'h2', 'oey-card-label', 'Modo Disciplina');
+  const disciplineBody = createEl(doc, 'div', 'oey-discipline-body');
+  disciplineCard.append(disciplineLabel, disciplineBody);
 
   // Toggles Card
   const togglesCard = createEl(doc, 'section', 'oey-card');
@@ -309,6 +341,7 @@ export async function initPopup(
         feedbackIsError = false;
         renderHeader();
         renderImmersion();
+        renderDiscipline(true);
         renderToggles();
         renderChannels();
         renderMaintenance();
@@ -335,15 +368,399 @@ export async function initPopup(
     feedbackEl,
   );
 
-  root.append(header, immersionCard, togglesCard, channelsCard, maintenanceCard);
+  root.append(header, immersionCard, disciplineCard, togglesCard, channelsCard, maintenanceCard);
 
   function renderHeader(): void {
-    const enabled = store.getSettings().enabled;
+    const enabled = isFilterEffectivelyEnabled(store.getUnlockState(), nowMs());
     statusPill.textContent = enabled ? 'Ativo' : 'Pausado';
     statusPill.dataset.status = enabled ? 'active' : 'paused';
     statusPill.className = enabled
       ? 'oey-status-pill oey-status-pill--active'
       : 'oey-status-pill oey-status-pill--paused';
+  }
+
+  function updateDisciplineClock(): void {
+    const now = nowMs();
+    const state = store.getUnlockState();
+    const phase = getDisciplinePhase(state, now);
+
+    if (phase !== lastRenderedPhase) {
+      renderHeader();
+      renderDiscipline(true);
+      return;
+    }
+
+    if (phase === 'challenging') {
+      const blockedRemaining =
+        state.retryBlockedUntil !== null ? Math.max(0, state.retryBlockedUntil - now) : 0;
+      const isBlocked = blockedRemaining > 0;
+      if (activeSubmitBtn) {
+        activeSubmitBtn.disabled = isBlocked;
+        activeSubmitBtn.textContent = isBlocked
+          ? `Aguarde ${Math.ceil(blockedRemaining / 1000)}s...`
+          : 'Verificar resposta';
+      }
+      if (activeRetryHintEl) {
+        activeRetryHintEl.hidden = !isBlocked;
+        activeRetryHintEl.textContent = isBlocked
+          ? `Tentativa bloqueada por ${Math.ceil(blockedRemaining / 1000)}s.`
+          : '';
+      }
+      return;
+    }
+
+    if (phase === 'cooling_off' && activeCountdownEl && state.unlockReadyAt !== null) {
+      activeCountdownEl.textContent = formatCountdown(state.unlockReadyAt - now);
+      return;
+    }
+
+    if (phase === 'ready_to_confirm' && activeCountdownEl && state.unlockReadyAt !== null) {
+      const expiresAt = state.unlockConfirmExpiresAt ?? state.unlockReadyAt + CONFIRM_WINDOW_MS;
+      activeCountdownEl.textContent = `Janela de confirmação expira em ${formatCountdown(expiresAt - now)}`;
+      return;
+    }
+
+    if (phase === 'temp_paused' && activeCountdownEl && state.pausedUntil !== null) {
+      activeCountdownEl.textContent = formatCountdown(state.pausedUntil - now);
+    }
+  }
+
+  function renderDiscipline(force = false): void {
+    const now = nowMs();
+    const state = store.getUnlockState();
+    const phase = getDisciplinePhase(state, now);
+    const challengeKey =
+      phase === 'challenging' && state.activeChallenge
+        ? `${phase}:${state.stepIndex}:${state.activeChallenge.id}:${state.failedAttempts}`
+        : phase;
+
+    if (!force && challengeKey === lastRenderedChallengeKey) {
+      updateDisciplineClock();
+      return;
+    }
+
+    lastRenderedPhase = phase;
+    lastRenderedChallengeKey = challengeKey;
+    activeCountdownEl = null;
+    activeSubmitBtn = null;
+    activeRetryHintEl = null;
+    disciplineCard.dataset.phase = phase;
+    disciplineBody.replaceChildren();
+
+    if (phase === 'locked') {
+      const desc = createEl(
+        doc,
+        'p',
+        'oey-discipline-text',
+        'Filtro protegido. Para pausar por 30 min, resolva 2 desafios avançados e aguarde 8 min.',
+      );
+      const startBtn = createEl(
+        doc,
+        'button',
+        'oey-discipline-btn oey-discipline-btn--subtle',
+        'Solicitar pausa temporária...',
+      );
+      startBtn.type = 'button';
+      startBtn.dataset.action = 'start-unlock';
+      startBtn.addEventListener('click', () => {
+        disciplineFeedbackText = '';
+        disciplineFeedbackIsError = false;
+        const nextState = startUnlockChallenge(store.getUnlockState(), nowMs(), rng);
+        void store.saveUnlockState(nextState).then(() => {
+          renderHeader();
+          renderDiscipline(true);
+        });
+      });
+      disciplineBody.append(desc, startBtn);
+      return;
+    }
+
+    if (phase === 'challenging' && state.activeChallenge) {
+      const challenge = state.activeChallenge;
+
+      const metaRow = createEl(doc, 'div', 'oey-challenge-meta');
+      const stepBadge = createEl(
+        doc,
+        'span',
+        'oey-challenge-badge',
+        `Etapa ${state.stepIndex + 1}/${state.totalSteps}`,
+      );
+      const categoryBadge = createEl(
+        doc,
+        'span',
+        'oey-challenge-category',
+        CATEGORY_LABELS[challenge.category],
+      );
+      metaRow.append(stepBadge, categoryBadge);
+
+      const promptBox = createEl(doc, 'div', 'oey-challenge-prompt', challenge.prompt);
+      disciplineBody.append(metaRow, promptBox);
+
+      if (challenge.hint) {
+        const hintEl = createEl(doc, 'div', 'oey-challenge-hint', challenge.hint);
+        disciplineBody.append(hintEl);
+      }
+
+      let selectedOptionIndex: number | null = null;
+      let numericInput: HTMLInputElement | null = null;
+
+      if (challenge.kind === 'choice' && challenge.options) {
+        const optionsList = createEl(doc, 'div', 'oey-options-list');
+        const optionButtons: HTMLButtonElement[] = [];
+
+        challenge.options.forEach((optText, idx) => {
+          const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
+          const optBtn = createEl(doc, 'button', 'oey-option-btn', `${letter}) ${optText}`);
+          optBtn.type = 'button';
+          optBtn.dataset.optionIndex = String(idx);
+          optBtn.setAttribute('aria-pressed', 'false');
+          optBtn.addEventListener('click', () => {
+            selectedOptionIndex = idx;
+            for (let i = 0; i < optionButtons.length; i++) {
+              const btn = optionButtons[i]!;
+              const isSelected = i === idx;
+              btn.classList.toggle('oey-option-btn--selected', isSelected);
+              btn.setAttribute('aria-pressed', String(isSelected));
+            }
+          });
+          optionButtons.push(optBtn);
+          optionsList.append(optBtn);
+        });
+
+        disciplineBody.append(optionsList);
+      } else {
+        numericInput = createEl(doc, 'input', 'oey-challenge-input');
+        numericInput.type = 'text';
+        numericInput.inputMode = 'numeric';
+        numericInput.placeholder = 'Digite a resposta inteira exata...';
+        numericInput.dataset.role = 'challenge-numeric-input';
+        disciplineBody.append(numericInput);
+      }
+
+      const submitBtn = createEl(
+        doc,
+        'button',
+        'oey-discipline-btn oey-discipline-btn--primary',
+        'Verificar resposta',
+      );
+      submitBtn.type = 'button';
+      submitBtn.dataset.action = 'submit-answer';
+      activeSubmitBtn = submitBtn;
+
+      const handleSubmit = (): void => {
+        const answer =
+          challenge.kind === 'choice'
+            ? selectedOptionIndex === null
+              ? ''
+              : String(selectedOptionIndex)
+            : (numericInput?.value ?? '');
+
+        if (answer.trim().length === 0) {
+          disciplineFeedbackText =
+            challenge.kind === 'choice'
+              ? 'Selecione uma alternativa antes de verificar.'
+              : 'Informe uma resposta inteira antes de verificar.';
+          disciplineFeedbackIsError = true;
+          renderDiscipline(true);
+          return;
+        }
+
+        const result = submitChallengeAnswer(store.getUnlockState(), answer, nowMs(), rng);
+        if (result.status === 'retry_blocked') {
+          disciplineFeedbackText = 'Aguarde o fim da penalidade antes de tentar novamente.';
+          disciplineFeedbackIsError = true;
+          updateDisciplineClock();
+          return;
+        }
+        if (result.status === 'wrong') {
+          disciplineFeedbackText = 'Resposta incorreta. Aguarde 45s para tentar novamente.';
+          disciplineFeedbackIsError = true;
+        } else if (result.status === 'rotated') {
+          disciplineFeedbackText = '3 erros seguidos: novo desafio gerado. Aguarde 45s.';
+          disciplineFeedbackIsError = true;
+        } else if (result.status === 'step_passed') {
+          disciplineFeedbackText = 'Etapa 1 concluída! Resolva a Etapa 2.';
+          disciplineFeedbackIsError = false;
+        } else if (result.status === 'cooling_off_started') {
+          disciplineFeedbackText = '';
+          disciplineFeedbackIsError = false;
+        }
+
+        void store.saveUnlockState(result.nextState).then(() => {
+          renderHeader();
+          renderDiscipline(true);
+        });
+      };
+
+      submitBtn.addEventListener('click', handleSubmit);
+      if (numericInput) {
+        numericInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            handleSubmit();
+          }
+        });
+      }
+
+      const retryHintEl = createEl(doc, 'div', 'oey-discipline-retry');
+      retryHintEl.hidden = true;
+      activeRetryHintEl = retryHintEl;
+
+      const feedbackNode = createEl(
+        doc,
+        'div',
+        disciplineFeedbackIsError
+          ? 'oey-discipline-feedback oey-discipline-feedback--error'
+          : 'oey-discipline-feedback',
+        disciplineFeedbackText,
+      );
+      feedbackNode.setAttribute('role', 'status');
+      feedbackNode.hidden = disciplineFeedbackText.length === 0;
+
+      disciplineBody.append(submitBtn, retryHintEl, feedbackNode);
+      updateDisciplineClock();
+      return;
+    }
+
+    if (phase === 'cooling_off' && state.unlockReadyAt !== null) {
+      const heading = createEl(
+        doc,
+        'div',
+        'oey-discipline-heading',
+        'Desafios concluídos — período de espera',
+      );
+      const countdown = createEl(
+        doc,
+        'div',
+        'oey-countdown',
+        formatCountdown(state.unlockReadyAt - now),
+      );
+      countdown.dataset.role = 'discipline-countdown';
+      activeCountdownEl = countdown;
+
+      const note = createEl(
+        doc,
+        'p',
+        'oey-discipline-text',
+        'O filtro continua 100% ativo. Repense: existe esse mesmo conteúdo em inglês?',
+      );
+      const cancelBtn = createEl(
+        doc,
+        'button',
+        'oey-discipline-btn oey-discipline-btn--safe',
+        'Cancelar desbloqueio',
+      );
+      cancelBtn.type = 'button';
+      cancelBtn.dataset.action = 'cancel-unlock';
+      cancelBtn.addEventListener('click', () => {
+        disciplineFeedbackText = '';
+        disciplineFeedbackIsError = false;
+        const nextState = cancelOrRelock(store.getUnlockState(), nowMs());
+        void store.saveUnlockState(nextState).then(() => {
+          renderHeader();
+          renderDiscipline(true);
+        });
+      });
+
+      disciplineBody.append(heading, countdown, note, cancelBtn);
+      return;
+    }
+
+    if (phase === 'ready_to_confirm' && state.unlockReadyAt !== null) {
+      const expiresAt = state.unlockConfirmExpiresAt ?? state.unlockReadyAt + CONFIRM_WINDOW_MS;
+      const heading = createEl(
+        doc,
+        'div',
+        'oey-discipline-heading',
+        'Espera concluída — ainda precisa pausar?',
+      );
+      const expireNote = createEl(
+        doc,
+        'div',
+        'oey-discipline-text',
+        `Janela de confirmação expira em ${formatCountdown(expiresAt - now)}`,
+      );
+      expireNote.dataset.role = 'discipline-countdown';
+      activeCountdownEl = expireNote;
+
+      const actionsRow = createEl(doc, 'div', 'oey-discipline-actions');
+      const confirmBtn = createEl(
+        doc,
+        'button',
+        'oey-discipline-btn oey-discipline-btn--warn',
+        'Ativar pausa (30 min)',
+      );
+      confirmBtn.type = 'button';
+      confirmBtn.dataset.action = 'confirm-pause';
+      confirmBtn.addEventListener('click', () => {
+        const nextState = confirmTemporaryPause(store.getUnlockState(), nowMs());
+        if (!nextState) {
+          renderHeader();
+          renderDiscipline(true);
+          return;
+        }
+        void store.saveUnlockState(nextState).then(() => {
+          renderHeader();
+          renderDiscipline(true);
+        });
+      });
+
+      const cancelBtn = createEl(
+        doc,
+        'button',
+        'oey-discipline-btn oey-discipline-btn--safe',
+        'Desistir (manter ativo)',
+      );
+      cancelBtn.type = 'button';
+      cancelBtn.dataset.action = 'cancel-unlock';
+      cancelBtn.addEventListener('click', () => {
+        const nextState = cancelOrRelock(store.getUnlockState(), nowMs());
+        void store.saveUnlockState(nextState).then(() => {
+          renderHeader();
+          renderDiscipline(true);
+        });
+      });
+
+      actionsRow.append(confirmBtn, cancelBtn);
+      disciplineBody.append(heading, expireNote, actionsRow);
+      return;
+    }
+
+    if (phase === 'temp_paused' && state.pausedUntil !== null) {
+      const heading = createEl(doc, 'div', 'oey-discipline-heading', 'Pausa temporária ativa');
+      const countdown = createEl(
+        doc,
+        'div',
+        'oey-countdown oey-countdown--paused',
+        formatCountdown(state.pausedUntil - now),
+      );
+      countdown.dataset.role = 'discipline-countdown';
+      activeCountdownEl = countdown;
+
+      const note = createEl(
+        doc,
+        'p',
+        'oey-discipline-text',
+        'O filtro será reativado automaticamente quando o tempo acabar.',
+      );
+      const relockBtn = createEl(
+        doc,
+        'button',
+        'oey-discipline-btn oey-discipline-btn--safe',
+        'Reativar filtro agora',
+      );
+      relockBtn.type = 'button';
+      relockBtn.dataset.action = 'relock-now';
+      relockBtn.addEventListener('click', () => {
+        const nextState = cancelOrRelock(store.getUnlockState(), nowMs());
+        void store.saveUnlockState(nextState).then(() => {
+          renderHeader();
+          renderDiscipline(true);
+        });
+      });
+
+      disciplineBody.append(heading, countdown, note, relockBtn);
+    }
   }
 
   function renderImmersion(): void {
@@ -529,9 +946,28 @@ export async function initPopup(
 
   renderHeader();
   renderImmersion();
+  renderDiscipline(true);
   renderToggles();
   renderChannels();
   renderMaintenance();
+
+  const view = doc.defaultView;
+  if (view && typeof view.setInterval === 'function') {
+    const intervalId = view.setInterval(() => {
+      if (!root.isConnected) {
+        view.clearInterval(intervalId);
+        return;
+      }
+      updateDisciplineClock();
+    }, 1000);
+    view.addEventListener(
+      'unload',
+      () => {
+        view.clearInterval(intervalId);
+      },
+      { once: true },
+    );
+  }
 }
 
 function autoBootstrap(): void {
