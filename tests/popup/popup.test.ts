@@ -64,11 +64,11 @@ describe('popup UI', () => {
 
     expect(document.querySelector('.oey-immersion-percent')?.textContent).toBe('80%');
     expect(document.querySelector('.oey-immersion-sub')?.textContent).toBe(
-      '8 EN • 2 filtrados hoje',
+      '8 EN • 2 filtered today',
     );
     expect((document.querySelector('.oey-progress-fill') as HTMLElement).style.width).toBe('80%');
     expect(document.querySelector('.oey-immersion-meta span')?.textContent).toBe(
-      'Últimos 7 dias: 75%',
+      'Last 7 days: 75%',
     );
     const trendBadge = document.querySelector('.oey-trend-badge') as HTMLElement;
     expect(trendBadge.hidden).toBe(false);
@@ -77,7 +77,7 @@ describe('popup UI', () => {
     const bars = Array.from(document.querySelectorAll('.oey-chart-slot')) as HTMLElement[];
     expect(bars).toHaveLength(14);
     expect(bars[13]?.title).toBe('2026-05-20: 80% (8/10)');
-    expect(bars[12]?.title).toBe('2026-05-19: sem dados');
+    expect(bars[12]?.title).toBe('2026-05-19: no data');
     expect(bars[3]?.title).toBe('2026-05-10: 50% (5/10)');
   });
 
@@ -90,10 +90,10 @@ describe('popup UI', () => {
 
     expect(document.querySelector('.oey-immersion-percent')?.textContent).toBe('—');
     expect(document.querySelector('.oey-immersion-sub')?.textContent).toBe(
-      'Abra a Home do YouTube para medir',
+      'Open YouTube Home to measure',
     );
     expect(document.querySelector('.oey-immersion-meta span')?.textContent).toBe(
-      'Últimos 7 dias: —',
+      'Last 7 days: —',
     );
     expect((document.querySelector('.oey-trend-badge') as HTMLElement).hidden).toBe(true);
     expect(document.querySelectorAll('.oey-chart-slot')).toHaveLength(14);
@@ -106,7 +106,7 @@ describe('popup UI', () => {
     await initPopup(document, store);
 
     const statusPill = document.querySelector('.oey-status-pill') as HTMLElement;
-    expect(statusPill.textContent).toBe('Ativo');
+    expect(statusPill.textContent).toBe('Active');
     expect(document.querySelector('input[data-setting="enabled"]')).toBeNull();
 
     const inlineToggle = document.querySelector(
@@ -150,7 +150,7 @@ describe('popup UI', () => {
 
     await initPopup(document, store, () => now, { rng: () => 0.1 });
 
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Active');
     expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
       'locked',
     );
@@ -216,7 +216,7 @@ describe('popup UI', () => {
     expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
       'cooling_off',
     );
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Active');
     expect(document.querySelector('[data-role="discipline-countdown"]')?.textContent).toBe('08:00');
 
     // Advance past 8 min cooling-off -> ready_to_confirm
@@ -228,7 +228,7 @@ describe('popup UI', () => {
     expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
       'ready_to_confirm',
     );
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Active');
 
     // Confirm temporary 30-min pause
     (document.querySelector('button[data-action="confirm-pause"]') as HTMLButtonElement).click();
@@ -237,7 +237,7 @@ describe('popup UI', () => {
     expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
       'temp_paused',
     );
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Pausado');
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Paused');
     expect(document.querySelector('[data-role="discipline-countdown"]')?.textContent).toBe('30:00');
 
     // 1-click relock immediately restores active state
@@ -247,7 +247,7 @@ describe('popup UI', () => {
     expect((document.querySelector('.oey-discipline-card') as HTMLElement).dataset.phase).toBe(
       'locked',
     );
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Active');
   });
 
   it('switches channel tabs, filters by search query, and removes channels from each list', async () => {
@@ -266,9 +266,9 @@ describe('popup UI', () => {
     const learnedTab = document.querySelector('button[data-tab="learned"]') as HTMLButtonElement;
     const searchInput = document.querySelector('.oey-search') as HTMLInputElement;
 
-    expect(blockedTab.textContent).toBe('Bloqueados (2)');
-    expect(allowedTab.textContent).toBe('Permitidos (1)');
-    expect(learnedTab.textContent).toBe('Inglês (1)');
+    expect(blockedTab.textContent).toBe('Blocked (2)');
+    expect(allowedTab.textContent).toBe('Allowed (1)');
+    expect(learnedTab.textContent).toBe('English (1)');
 
     // Filter blocked tab case-insensitively
     searchInput.value = 'CANALBR';
@@ -281,8 +281,8 @@ describe('popup UI', () => {
     // Remove filtered blocked channel
     (document.querySelector('.oey-remove-btn') as HTMLButtonElement).click();
     await flushMicrotasks();
-    expect(blockedTab.textContent).toBe('Bloqueados (1)');
-    expect(document.querySelector('.oey-empty')?.textContent).toBe('Nenhum canal encontrado.');
+    expect(blockedTab.textContent).toBe('Blocked (1)');
+    expect(document.querySelector('.oey-empty')?.textContent).toBe('No matching channels.');
 
     // Clear search and switch to allowed tab
     searchInput.value = '';
@@ -295,8 +295,8 @@ describe('popup UI', () => {
 
     (document.querySelector('.oey-remove-btn') as HTMLButtonElement).click();
     await flushMicrotasks();
-    expect(allowedTab.textContent).toBe('Permitidos (0)');
-    expect(document.querySelector('.oey-empty')?.textContent).toBe('Nenhum canal nesta lista.');
+    expect(allowedTab.textContent).toBe('Allowed (0)');
+    expect(document.querySelector('.oey-empty')?.textContent).toBe('No channels in this list.');
 
     // Switch to learned tab and remove learned channel
     learnedTab.click();
@@ -307,7 +307,7 @@ describe('popup UI', () => {
 
     (document.querySelector('.oey-remove-btn') as HTMLButtonElement).click();
     await flushMicrotasks();
-    expect(learnedTab.textContent).toBe('Inglês (0)');
+    expect(learnedTab.textContent).toBe('English (0)');
 
     const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
     await reloaded.load();
@@ -354,27 +354,27 @@ describe('popup UI', () => {
 
     const stats = document.querySelector('.oey-cache-stats') as HTMLElement;
     const feedback = document.querySelector('.oey-feedback') as HTMLElement;
-    expect(stats.textContent).toBe('1 vídeos • 1 tópicos em cache');
+    expect(stats.textContent).toBe('1 videos • 1 topics cached');
     expect(document.querySelector('.oey-immersion-percent')?.textContent).toBe('100%');
 
     (
       document.querySelector('button[data-action="clear-video-cache"]') as HTMLButtonElement
     ).click();
     await flushMicrotasks();
-    expect(stats.textContent).toBe('0 vídeos • 1 tópicos em cache');
-    expect(feedback.textContent).toBe('Cache de vídeos limpo.');
+    expect(stats.textContent).toBe('0 videos • 1 topics cached');
+    expect(feedback.textContent).toBe('Video cache cleared.');
 
     (
       document.querySelector('button[data-action="clear-topic-cache"]') as HTMLButtonElement
     ).click();
     await flushMicrotasks();
-    expect(stats.textContent).toBe('0 vídeos • 0 tópicos em cache');
-    expect(feedback.textContent).toBe('Cache de tópicos limpo.');
+    expect(stats.textContent).toBe('0 videos • 0 topics cached');
+    expect(feedback.textContent).toBe('Topic cache cleared.');
 
     (document.querySelector('button[data-action="clear-metrics"]') as HTMLButtonElement).click();
     await flushMicrotasks();
     expect(document.querySelector('.oey-immersion-percent')?.textContent).toBe('—');
-    expect(feedback.textContent).toBe('Métricas zeradas.');
+    expect(feedback.textContent).toBe('Metrics reset.');
 
     const reloaded = new LocalStore(backend, { flushDelayMs: 0 });
     await reloaded.load();
@@ -402,15 +402,15 @@ describe('popup UI', () => {
     addInput.value = '   ';
     addBtn.click();
     expect(channelFeedback.hidden).toBe(false);
-    expect(channelFeedback.textContent).toBe('Informe um @handle, URL ou ID de canal válido.');
+    expect(channelFeedback.textContent).toBe('Enter a valid @handle, URL, or channel ID.');
 
     // Add full YouTube URL on blocked tab via click
     addInput.value = 'https://www.youtube.com/@CanalPT/videos?sub=1';
     addBtn.click();
     await flushMicrotasks();
     expect(addInput.value).toBe('');
-    expect(blockedTab.textContent).toBe('Bloqueados (1)');
-    expect(channelFeedback.textContent).toBe('Canal @canalpt adicionado.');
+    expect(blockedTab.textContent).toBe('Blocked (1)');
+    expect(channelFeedback.textContent).toBe('Channel @canalpt added.');
 
     // Switch to allowed tab and add via Enter key
     allowedTab.click();
@@ -419,8 +419,8 @@ describe('popup UI', () => {
     addInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await flushMicrotasks();
     expect(addInput.value).toBe('');
-    expect(allowedTab.textContent).toBe('Permitidos (1)');
-    expect(channelFeedback.textContent).toBe('Canal UC1234567890 adicionado.');
+    expect(allowedTab.textContent).toBe('Allowed (1)');
+    expect(channelFeedback.textContent).toBe('Channel UC1234567890 added.');
 
     // Learned tab hides manual add row
     learnedTab.click();
@@ -447,13 +447,13 @@ describe('popup UI', () => {
     ) as HTMLButtonElement;
 
     expect(allowBtn).not.toBeNull();
-    expect(allowBtn.textContent).toBe('Permitir');
+    expect(allowBtn.textContent).toBe('Allow');
 
     allowBtn.click();
     await flushMicrotasks();
 
-    expect(blockedTab.textContent).toBe('Bloqueados (0)');
-    expect(allowedTab.textContent).toBe('Permitidos (1)');
+    expect(blockedTab.textContent).toBe('Blocked (0)');
+    expect(allowedTab.textContent).toBe('Allowed (1)');
 
     allowedTab.click();
     expect(document.querySelector('button[data-action="allow-channel"]')).toBeNull();
@@ -496,7 +496,7 @@ describe('popup UI', () => {
 
     expect(exportedFilename).toBe('only-english-ytb-backup-2026-05-20.json');
     expect(exportedJson).toContain('"format": "only-english-ytb-backup"');
-    expect(document.querySelector('.oey-feedback')?.textContent).toBe('Backup exportado.');
+    expect(document.querySelector('.oey-feedback')?.textContent).toBe('Backup exported.');
 
     // Mount fresh popup with empty target store to test import
     mountRoot();
@@ -515,7 +515,7 @@ describe('popup UI', () => {
     fileInput.dispatchEvent(new Event('change'));
     await flushMicrotasks();
 
-    expect(feedback.textContent).toBe('JSON inválido.');
+    expect(feedback.textContent).toBe('Invalid JSON.');
     expect(feedback.classList.contains('oey-feedback--error')).toBe(true);
     expect(targetStore.getSettings().allowedChannelIds).toEqual([]);
 
@@ -525,10 +525,10 @@ describe('popup UI', () => {
     fileInput.dispatchEvent(new Event('change'));
     await flushMicrotasks();
 
-    expect(feedback.textContent).toBe('Backup importado com sucesso.');
+    expect(feedback.textContent).toBe('Backup imported successfully.');
     expect(feedback.classList.contains('oey-feedback--error')).toBe(false);
     // Backup import must never bypass Discipline Mode lock even if JSON had enabled: false.
-    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Ativo');
+    expect(document.querySelector('.oey-status-pill')?.textContent).toBe('Active');
     expect(
       (
         document.querySelector(
@@ -537,10 +537,10 @@ describe('popup UI', () => {
       ).checked,
     ).toBe(true);
     expect(document.querySelector('.oey-immersion-percent')?.textContent).toBe('100%');
-    expect(document.querySelector('button[data-tab="blocked"]')?.textContent).toBe('Bloqueados (1)');
-    expect(document.querySelector('button[data-tab="allowed"]')?.textContent).toBe('Permitidos (1)');
+    expect(document.querySelector('button[data-tab="blocked"]')?.textContent).toBe('Blocked (1)');
+    expect(document.querySelector('button[data-tab="allowed"]')?.textContent).toBe('Allowed (1)');
     expect(document.querySelector('button[data-tab="learned"]')?.textContent).toBe(
-      'Inglês (1)',
+      'English (1)',
     );
 
     const reloaded = new LocalStore(targetBackend, { flushDelayMs: 0 });

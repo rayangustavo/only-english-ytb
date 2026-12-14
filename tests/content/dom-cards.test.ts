@@ -232,7 +232,7 @@ describe('DOM card extraction and actions', () => {
     expect(veil1).toBe(veil2);
     expect(document.getElementById(VEIL_ID)).toBe(veil1);
     expect(veil1.textContent).not.toContain('Show this video');
-    expect(veil1.textContent).toContain('popup da extensão');
+    expect(veil1.textContent).toContain('extension popup');
 
     const buttons = veil1.querySelectorAll('button');
     expect(buttons).toHaveLength(1);

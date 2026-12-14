@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CATEGORY_LABELS,
   CONCEPTUAL_QUESTIONS,
   generateConceptualChallenge,
   generateStepChallenge,
@@ -15,8 +16,13 @@ function seededRng(seed: number): () => number {
 }
 
 describe('challenges', () => {
-  it('contains 60 well-formed conceptual questions across formal verification, blockchain, and cryptography', () => {
+  it('contains 60 well-formed English conceptual questions across formal verification, blockchain, and cryptography', () => {
     expect(CONCEPTUAL_QUESTIONS).toHaveLength(60);
+    const ptAccents = /[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]/;
+    for (const label of Object.values(CATEGORY_LABELS)) {
+      expect(ptAccents.test(label)).toBe(false);
+    }
+
     const ids = new Set<string>();
     const counts = { formal_verification: 0, blockchain: 0, cryptography: 0 };
 
@@ -27,6 +33,11 @@ describe('challenges', () => {
       expect(q.prompt.length).toBeGreaterThan(30);
       expect(q.correctOption.length).toBeGreaterThan(15);
       expect(q.distractors).toHaveLength(4);
+      expect(ptAccents.test(q.prompt)).toBe(false);
+      expect(ptAccents.test(q.correctOption)).toBe(false);
+      for (const d of q.distractors) {
+        expect(ptAccents.test(d)).toBe(false);
+      }
       const allOptions = new Set([q.correctOption, ...q.distractors]);
       expect(allOptions.size).toBe(5);
     }

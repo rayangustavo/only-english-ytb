@@ -103,34 +103,34 @@ export function serializeBackup(payload: LocalBackupPayloadV1): string {
 
 export function parseAndValidateBackup(rawText: string): BackupParseResult {
   if (typeof rawText !== 'string' || rawText.trim().length === 0) {
-    return { ok: false, error: 'Arquivo de backup vazio.' };
+    return { ok: false, error: 'Backup file is empty.' };
   }
   if (rawText.length > MAX_BACKUP_BYTES) {
-    return { ok: false, error: 'Arquivo excede o limite de 512 KB.' };
+    return { ok: false, error: 'Backup file exceeds the 512 KB limit.' };
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return { ok: false, error: 'JSON inválido.' };
+    return { ok: false, error: 'Invalid JSON.' };
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, error: 'Estrutura de backup inválida.' };
+    return { ok: false, error: 'Invalid backup structure.' };
   }
 
   const obj = parsed as Record<string, unknown>;
   if (obj.format !== BACKUP_FORMAT) {
-    return { ok: false, error: 'Formato de backup não reconhecido.' };
+    return { ok: false, error: 'Unrecognized backup format.' };
   }
   if (obj.version !== BACKUP_VERSION) {
-    return { ok: false, error: 'Versão de backup não suportada.' };
+    return { ok: false, error: 'Unsupported backup version.' };
   }
 
   const settings = sanitizeBackupSettings(obj.settings);
   if (!settings) {
-    return { ok: false, error: 'Configurações ausentes ou inválidas no backup.' };
+    return { ok: false, error: 'Missing or invalid settings in backup.' };
   }
 
   const englishChannelHits = sanitizeChannelHitsRecord(obj.englishChannelHits);

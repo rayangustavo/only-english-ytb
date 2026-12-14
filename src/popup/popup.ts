@@ -26,9 +26,9 @@ export interface PopupInitOptions {
 }
 
 const TOGGLE_ITEMS: ReadonlyArray<{ key: BooleanSettingKey; label: string }> = [
-  { key: 'enableInlineReplacements', label: 'Substituições inline em inglês' },
-  { key: 'forceOriginalEnglishAudio', label: 'Forçar áudio original (anti auto-dub)' },
-  { key: 'autoSkipNonEnglishShorts', label: 'Pular Shorts não-inglês automaticamente' },
+  { key: 'enableInlineReplacements', label: 'Inline English replacements' },
+  { key: 'forceOriginalEnglishAudio', label: 'Force original audio (anti auto-dub)' },
+  { key: 'autoSkipNonEnglishShorts', label: 'Auto-skip non-English Shorts' },
 ];
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
@@ -41,9 +41,9 @@ function formatCountdown(remainingMs: number): string {
 }
 
 const TAB_ITEMS: ReadonlyArray<{ id: ChannelTab; label: string }> = [
-  { id: 'blocked', label: 'Bloqueados' },
-  { id: 'allowed', label: 'Permitidos' },
-  { id: 'learned', label: 'Inglês' },
+  { id: 'blocked', label: 'Blocked' },
+  { id: 'allowed', label: 'Allowed' },
+  { id: 'learned', label: 'English' },
 ];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -100,7 +100,7 @@ export async function initPopup(
 
   // Immersion Convergence Card
   const immersionCard = createEl(doc, 'section', 'oey-card');
-  const immersionLabel = createEl(doc, 'h2', 'oey-card-label', 'Imersão na Home');
+  const immersionLabel = createEl(doc, 'h2', 'oey-card-label', 'Home Immersion');
   const immersionHeadline = createEl(doc, 'div', 'oey-immersion-headline');
   const immersionPercent = createEl(doc, 'div', 'oey-immersion-percent');
   const immersionSub = createEl(doc, 'div', 'oey-immersion-sub');
@@ -120,7 +120,7 @@ export async function initPopup(
 
   // Discipline Mode Card
   const disciplineCard = createEl(doc, 'section', 'oey-card oey-discipline-card');
-  const disciplineLabel = createEl(doc, 'h2', 'oey-card-label', 'Modo Disciplina');
+  const disciplineLabel = createEl(doc, 'h2', 'oey-card-label', 'Discipline Mode');
   const disciplineBody = createEl(doc, 'div', 'oey-discipline-body');
   disciplineCard.append(disciplineLabel, disciplineBody);
 
@@ -158,7 +158,7 @@ export async function initPopup(
 
   // Channels Management Card
   const channelsCard = createEl(doc, 'section', 'oey-card');
-  const channelsLabel = createEl(doc, 'h2', 'oey-card-label', 'Canais');
+  const channelsLabel = createEl(doc, 'h2', 'oey-card-label', 'Channels');
   const tabsBar = createEl(doc, 'div', 'oey-tabs');
   const tabButtons = new Map<ChannelTab, HTMLButtonElement>();
 
@@ -179,8 +179,8 @@ export async function initPopup(
   const addRow = createEl(doc, 'div', 'oey-add-row');
   const addInput = createEl(doc, 'input', 'oey-add-input');
   addInput.type = 'text';
-  addInput.placeholder = 'Adicionar @canal ou URL...';
-  const addBtn = createEl(doc, 'button', 'oey-add-btn', '+ Adicionar');
+  addInput.placeholder = 'Add @channel or URL...';
+  const addBtn = createEl(doc, 'button', 'oey-add-btn', '+ Add');
   addBtn.type = 'button';
 
   const submitAddChannel = (): void => {
@@ -189,7 +189,7 @@ export async function initPopup(
     }
     const normalized = normalizeChannelKey(addInput.value);
     if (!normalized) {
-      channelFeedbackText = 'Informe um @handle, URL ou ID de canal válido.';
+      channelFeedbackText = 'Enter a valid @handle, URL, or channel ID.';
       channelFeedbackIsError = true;
       renderChannelFeedback();
       return;
@@ -202,7 +202,7 @@ export async function initPopup(
 
     void addPromise.then(() => {
       addInput.value = '';
-      channelFeedbackText = `Canal ${normalized} adicionado.`;
+      channelFeedbackText = `Channel ${normalized} added.`;
       channelFeedbackIsError = false;
       renderChannels();
     });
@@ -223,7 +223,7 @@ export async function initPopup(
 
   const searchInput = createEl(doc, 'input', 'oey-search');
   searchInput.type = 'search';
-  searchInput.placeholder = 'Filtrar canal...';
+  searchInput.placeholder = 'Filter channels...';
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
     renderChannelList();
@@ -234,27 +234,27 @@ export async function initPopup(
 
   // Maintenance Card
   const maintenanceCard = createEl(doc, 'section', 'oey-card');
-  const maintenanceLabel = createEl(doc, 'h2', 'oey-card-label', 'Manutenção');
+  const maintenanceLabel = createEl(doc, 'h2', 'oey-card-label', 'Maintenance');
   const cacheStatsText = createEl(doc, 'div', 'oey-cache-stats');
   const actionGrid = createEl(doc, 'div', 'oey-action-grid');
 
-  const clearVideosBtn = createEl(doc, 'button', 'oey-action-btn', 'Limpar cache vídeos');
+  const clearVideosBtn = createEl(doc, 'button', 'oey-action-btn', 'Clear video cache');
   clearVideosBtn.type = 'button';
   clearVideosBtn.dataset.action = 'clear-video-cache';
   clearVideosBtn.addEventListener('click', () => {
     void store.clearVideoCache().then(() => {
-      feedbackText = 'Cache de vídeos limpo.';
+      feedbackText = 'Video cache cleared.';
       feedbackIsError = false;
       renderMaintenance();
     });
   });
 
-  const clearTopicsBtn = createEl(doc, 'button', 'oey-action-btn', 'Limpar cache tópicos');
+  const clearTopicsBtn = createEl(doc, 'button', 'oey-action-btn', 'Clear topic cache');
   clearTopicsBtn.type = 'button';
   clearTopicsBtn.dataset.action = 'clear-topic-cache';
   clearTopicsBtn.addEventListener('click', () => {
     void store.clearTopicCache().then(() => {
-      feedbackText = 'Cache de tópicos limpo.';
+      feedbackText = 'Topic cache cleared.';
       feedbackIsError = false;
       renderMaintenance();
     });
@@ -264,13 +264,13 @@ export async function initPopup(
     doc,
     'button',
     'oey-action-btn oey-action-btn--danger',
-    'Zerar métricas',
+    'Reset metrics',
   );
   clearMetricsBtn.type = 'button';
   clearMetricsBtn.dataset.action = 'clear-metrics';
   clearMetricsBtn.addEventListener('click', () => {
     void store.clearMetrics().then(() => {
-      feedbackText = 'Métricas zeradas.';
+      feedbackText = 'Metrics reset.';
       feedbackIsError = false;
       renderImmersion();
       renderMaintenance();
@@ -281,7 +281,7 @@ export async function initPopup(
 
   const backupGrid = createEl(doc, 'div', 'oey-backup-grid');
 
-  const exportBackupBtn = createEl(doc, 'button', 'oey-action-btn', 'Exportar JSON');
+  const exportBackupBtn = createEl(doc, 'button', 'oey-action-btn', 'Export JSON');
   exportBackupBtn.type = 'button';
   exportBackupBtn.dataset.action = 'export-backup';
   exportBackupBtn.addEventListener('click', () => {
@@ -302,12 +302,12 @@ export async function initPopup(
       link.remove();
       URL.revokeObjectURL(url);
     }
-    feedbackText = 'Backup exportado.';
+    feedbackText = 'Backup exported.';
     feedbackIsError = false;
     renderMaintenance();
   });
 
-  const importBackupBtn = createEl(doc, 'button', 'oey-action-btn', 'Importar JSON');
+  const importBackupBtn = createEl(doc, 'button', 'oey-action-btn', 'Import JSON');
   importBackupBtn.type = 'button';
   importBackupBtn.dataset.action = 'import-backup';
 
@@ -337,7 +337,7 @@ export async function initPopup(
           return;
         }
         await store.importBackup(result.data);
-        feedbackText = 'Backup importado com sucesso.';
+        feedbackText = 'Backup imported successfully.';
         feedbackIsError = false;
         renderHeader();
         renderImmersion();
@@ -346,7 +346,7 @@ export async function initPopup(
         renderChannels();
         renderMaintenance();
       } catch {
-        feedbackText = 'Falha ao ler o arquivo de backup.';
+        feedbackText = 'Failed to read backup file.';
         feedbackIsError = true;
         renderMaintenance();
       } finally {
@@ -372,7 +372,7 @@ export async function initPopup(
 
   function renderHeader(): void {
     const enabled = isFilterEffectivelyEnabled(store.getUnlockState(), nowMs());
-    statusPill.textContent = enabled ? 'Ativo' : 'Pausado';
+    statusPill.textContent = enabled ? 'Active' : 'Paused';
     statusPill.dataset.status = enabled ? 'active' : 'paused';
     statusPill.className = enabled
       ? 'oey-status-pill oey-status-pill--active'
@@ -397,13 +397,13 @@ export async function initPopup(
       if (activeSubmitBtn) {
         activeSubmitBtn.disabled = isBlocked;
         activeSubmitBtn.textContent = isBlocked
-          ? `Aguarde ${Math.ceil(blockedRemaining / 1000)}s...`
-          : 'Verificar resposta';
+          ? `Wait ${Math.ceil(blockedRemaining / 1000)}s...`
+          : 'Check answer';
       }
       if (activeRetryHintEl) {
         activeRetryHintEl.hidden = !isBlocked;
         activeRetryHintEl.textContent = isBlocked
-          ? `Tentativa bloqueada por ${Math.ceil(blockedRemaining / 1000)}s.`
+          ? `Retry locked for ${Math.ceil(blockedRemaining / 1000)}s.`
           : '';
       }
       return;
@@ -416,7 +416,7 @@ export async function initPopup(
 
     if (phase === 'ready_to_confirm' && activeCountdownEl && state.unlockReadyAt !== null) {
       const expiresAt = state.unlockConfirmExpiresAt ?? state.unlockReadyAt + CONFIRM_WINDOW_MS;
-      activeCountdownEl.textContent = `Janela de confirmação expira em ${formatCountdown(expiresAt - now)}`;
+      activeCountdownEl.textContent = `Confirmation window expires in ${formatCountdown(expiresAt - now)}`;
       return;
     }
 
@@ -452,13 +452,13 @@ export async function initPopup(
         doc,
         'p',
         'oey-discipline-text',
-        'Filtro protegido. Para pausar por 30 min, resolva 2 desafios avançados e aguarde 8 min.',
+        'Filter protected. To pause for 30 min, answer 2 advanced questions and wait 8 min.',
       );
       const startBtn = createEl(
         doc,
         'button',
         'oey-discipline-btn oey-discipline-btn--subtle',
-        'Solicitar pausa temporária...',
+        'Request temporary pause...',
       );
       startBtn.type = 'button';
       startBtn.dataset.action = 'start-unlock';
@@ -483,7 +483,7 @@ export async function initPopup(
         doc,
         'span',
         'oey-challenge-badge',
-        `Etapa ${state.stepIndex + 1}/${state.totalSteps}`,
+        `Step ${state.stepIndex + 1}/${state.totalSteps}`,
       );
       const categoryBadge = createEl(
         doc,
@@ -525,7 +525,7 @@ export async function initPopup(
         doc,
         'button',
         'oey-discipline-btn oey-discipline-btn--primary',
-        'Verificar resposta',
+        'Check answer',
       );
       submitBtn.type = 'button';
       submitBtn.dataset.action = 'submit-answer';
@@ -533,7 +533,7 @@ export async function initPopup(
 
       const handleSubmit = (): void => {
         if (selectedOptionIndex === null) {
-          disciplineFeedbackText = 'Selecione uma alternativa antes de verificar.';
+          disciplineFeedbackText = 'Select an option before checking.';
           disciplineFeedbackIsError = true;
           renderDiscipline(true);
           return;
@@ -546,19 +546,19 @@ export async function initPopup(
           rng,
         );
         if (result.status === 'retry_blocked') {
-          disciplineFeedbackText = 'Aguarde o fim da penalidade antes de tentar novamente.';
+          disciplineFeedbackText = 'Wait for the penalty cooldown to finish before trying again.';
           disciplineFeedbackIsError = true;
           updateDisciplineClock();
           return;
         }
         if (result.status === 'wrong') {
-          disciplineFeedbackText = 'Resposta incorreta. Aguarde 45s para tentar novamente.';
+          disciplineFeedbackText = 'Incorrect answer. Wait 45s to try again.';
           disciplineFeedbackIsError = true;
         } else if (result.status === 'rotated') {
-          disciplineFeedbackText = '3 erros seguidos: novo desafio gerado. Aguarde 45s.';
+          disciplineFeedbackText = '3 wrong attempts: new question generated. Wait 45s.';
           disciplineFeedbackIsError = true;
         } else if (result.status === 'step_passed') {
-          disciplineFeedbackText = 'Etapa 1 concluída! Resolva a Etapa 2.';
+          disciplineFeedbackText = 'Step 1 complete! Solve Step 2.';
           disciplineFeedbackIsError = false;
         } else if (result.status === 'cooling_off_started') {
           disciplineFeedbackText = '';
@@ -598,7 +598,7 @@ export async function initPopup(
         doc,
         'div',
         'oey-discipline-heading',
-        'Desafios concluídos — período de espera',
+        'Challenges complete — cooling-off period',
       );
       const countdown = createEl(
         doc,
@@ -613,13 +613,13 @@ export async function initPopup(
         doc,
         'p',
         'oey-discipline-text',
-        'O filtro continua 100% ativo. Repense: existe esse mesmo conteúdo em inglês?',
+        'The filter stays 100% active. Think it over: is this same content available in English?',
       );
       const cancelBtn = createEl(
         doc,
         'button',
         'oey-discipline-btn oey-discipline-btn--safe',
-        'Cancelar desbloqueio',
+        'Cancel unlock',
       );
       cancelBtn.type = 'button';
       cancelBtn.dataset.action = 'cancel-unlock';
@@ -643,13 +643,13 @@ export async function initPopup(
         doc,
         'div',
         'oey-discipline-heading',
-        'Espera concluída — ainda precisa pausar?',
+        'Cooling-off complete — still need to pause?',
       );
       const expireNote = createEl(
         doc,
         'div',
         'oey-discipline-text',
-        `Janela de confirmação expira em ${formatCountdown(expiresAt - now)}`,
+        `Confirmation window expires in ${formatCountdown(expiresAt - now)}`,
       );
       expireNote.dataset.role = 'discipline-countdown';
       activeCountdownEl = expireNote;
@@ -659,7 +659,7 @@ export async function initPopup(
         doc,
         'button',
         'oey-discipline-btn oey-discipline-btn--warn',
-        'Ativar pausa (30 min)',
+        'Activate pause (30 min)',
       );
       confirmBtn.type = 'button';
       confirmBtn.dataset.action = 'confirm-pause';
@@ -680,7 +680,7 @@ export async function initPopup(
         doc,
         'button',
         'oey-discipline-btn oey-discipline-btn--safe',
-        'Desistir (manter ativo)',
+        'Keep filter active',
       );
       cancelBtn.type = 'button';
       cancelBtn.dataset.action = 'cancel-unlock';
@@ -698,7 +698,7 @@ export async function initPopup(
     }
 
     if (phase === 'temp_paused' && state.pausedUntil !== null) {
-      const heading = createEl(doc, 'div', 'oey-discipline-heading', 'Pausa temporária ativa');
+      const heading = createEl(doc, 'div', 'oey-discipline-heading', 'Temporary pause active');
       const countdown = createEl(
         doc,
         'div',
@@ -712,13 +712,13 @@ export async function initPopup(
         doc,
         'p',
         'oey-discipline-text',
-        'O filtro será reativado automaticamente quando o tempo acabar.',
+        'The filter will re-enable automatically when the timer ends.',
       );
       const relockBtn = createEl(
         doc,
         'button',
         'oey-discipline-btn oey-discipline-btn--safe',
-        'Reativar filtro agora',
+        'Re-enable filter now',
       );
       relockBtn.type = 'button';
       relockBtn.dataset.action = 'relock-now';
@@ -739,24 +739,24 @@ export async function initPopup(
 
     if (summary.today.total > 0 && summary.today.englishPercent !== null) {
       immersionPercent.textContent = `${summary.today.englishPercent}%`;
-      immersionSub.textContent = `${summary.today.englishCount} EN • ${summary.today.nonEnglishCount} filtrados hoje`;
+      immersionSub.textContent = `${summary.today.englishCount} EN • ${summary.today.nonEnglishCount} filtered today`;
       progressFill.style.width = `${summary.today.englishPercent}%`;
     } else {
       immersionPercent.textContent = '—';
-      immersionSub.textContent = 'Abra a Home do YouTube para medir';
+      immersionSub.textContent = 'Open YouTube Home to measure';
       progressFill.style.width = '0%';
     }
 
     last7Text.textContent =
       summary.last7Days.englishPercent !== null
-        ? `Últimos 7 dias: ${summary.last7Days.englishPercent}%`
-        : 'Últimos 7 dias: —';
+        ? `Last 7 days: ${summary.last7Days.englishPercent}%`
+        : 'Last 7 days: —';
 
     if (summary.trendDeltaPercent !== null) {
       const delta = summary.trendDeltaPercent;
       const prefix = delta > 0 ? '+' : '';
       trendBadge.textContent = `${prefix}${delta} pp`;
-      trendBadge.title = 'Comparado aos 7 dias anteriores';
+      trendBadge.title = 'Compared to previous 7 days';
       trendBadge.hidden = false;
       trendBadge.className =
         delta > 0
@@ -784,7 +784,7 @@ export async function initPopup(
         }
         bar.style.height = `${Math.max(8, point.englishPercent)}%`;
       } else {
-        slot.title = `${point.date}: sem dados`;
+        slot.title = `${point.date}: no data`;
         slot.classList.add('oey-chart-slot--empty');
         bar.style.height = '0%';
       }
@@ -859,7 +859,7 @@ export async function initPopup(
         doc,
         'li',
         'oey-empty',
-        query.length > 0 ? 'Nenhum canal encontrado.' : 'Nenhum canal nesta lista.',
+        query.length > 0 ? 'No matching channels.' : 'No channels in this list.',
       );
       channelList.append(empty);
       return;
@@ -874,7 +874,7 @@ export async function initPopup(
       const actions = createEl(doc, 'div', 'oey-channel-actions');
 
       if (tabForRemoval === 'blocked') {
-        const allowBtn = createEl(doc, 'button', 'oey-allow-btn', 'Permitir');
+        const allowBtn = createEl(doc, 'button', 'oey-allow-btn', 'Allow');
         allowBtn.type = 'button';
         allowBtn.dataset.action = 'allow-channel';
         allowBtn.addEventListener('click', () => {
@@ -885,7 +885,7 @@ export async function initPopup(
         actions.append(allowBtn);
       }
 
-      const removeBtn = createEl(doc, 'button', 'oey-remove-btn', 'Remover');
+      const removeBtn = createEl(doc, 'button', 'oey-remove-btn', 'Remove');
       removeBtn.type = 'button';
       removeBtn.addEventListener('click', () => {
         const removePromise =
@@ -908,7 +908,7 @@ export async function initPopup(
 
   function renderMaintenance(): void {
     const { videoCount, topicCount } = store.getCacheStats();
-    cacheStatsText.textContent = `${videoCount} vídeos • ${topicCount} tópicos em cache`;
+    cacheStatsText.textContent = `${videoCount} videos • ${topicCount} topics cached`;
     feedbackEl.textContent = feedbackText;
     feedbackEl.className = feedbackIsError
       ? 'oey-feedback oey-feedback--error'

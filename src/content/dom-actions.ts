@@ -205,7 +205,7 @@ export function renderPlayerVeil(
 
   const guidance = doc.createElement('div');
   guidance.className = 'oey-player-veil__detail';
-  guidance.textContent = 'Para pausar temporariamente, use o popup da extensão (desafio + espera).';
+  guidance.textContent = 'To pause temporarily, use the extension popup (challenge + wait).';
 
   const actions = doc.createElement('div');
   actions.className = 'oey-player-veil__actions';
