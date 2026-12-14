@@ -15,7 +15,7 @@ const CARD_SELECTORS = [
 ].join(',');
 
 const IGNORED_MUTATION_ANCESTORS =
-  '#movie_player, #shorts-player, ytd-comments, ytd-live-chat-frame, #oey-status-pill, #oey-player-veil, [data-oey-replacement="true"], [data-oey-skeleton="true"]';
+  '#movie_player, #shorts-player, ytd-comments, ytd-live-chat-frame, #oey-player-veil, [data-oey-replacement="true"], [data-oey-skeleton="true"]';
 
 export interface DomVideoCard {
   element: HTMLElement;

@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   HIDDEN_CLASS,
   PAUSED_ROOT_CLASS,
-  STATUS_PILL_ID,
   VEIL_ID,
   applyCardDecision,
   clearPlayerVeil,
@@ -12,7 +11,6 @@ import {
   syncPausedRootClass,
   triggerNextShortNavigation,
   updateEmptyShelves,
-  updateStatusPill,
 } from '../../src/content/dom-actions';
 import { findVideoCards, hasRelevantCardMutations } from '../../src/content/dom-cards';
 import type { ClassificationResult } from '../../src/core/types';
@@ -119,10 +117,10 @@ describe('DOM card extraction and actions', () => {
     const veil = renderPlayerVeil(document, player, '77QG4eYW9s0', classification, {
       channelId: null,
       extraNote: note,
-      onAllowOnce: vi.fn(),
     });
     expect(veil.dataset.oeyNote).toBe(note);
     expect(veil.textContent).toContain(note);
+    expect(veil.querySelectorAll('button')).toHaveLength(0);
 
     expect(triggerNextShortNavigation(document)).toBe(false);
 
@@ -210,12 +208,11 @@ describe('DOM card extraction and actions', () => {
     expect(shelf.classList.contains(HIDDEN_CLASS)).toBe(false);
   });
 
-  it('renders an idempotent player veil with allow-once and hide-channel callbacks', () => {
+  it('renders an idempotent player veil without allow-once bypass and with hide-channel callback', () => {
     const player = document.createElement('div');
     player.id = 'movie_player';
     document.body.appendChild(player);
 
-    const onAllowOnce = vi.fn();
     const onHideChannel = vi.fn();
     const classification: ClassificationResult = {
       language: 'portuguese',
@@ -226,51 +223,24 @@ describe('DOM card extraction and actions', () => {
 
     const veil1 = renderPlayerVeil(document, player, '77QG4eYW9s0', classification, {
       channelId: 'UCvI7-fngIbNNWyZM9M3Ly8A',
-      onAllowOnce,
       onHideChannel,
     });
     const veil2 = renderPlayerVeil(document, player, '77QG4eYW9s0', classification, {
       channelId: 'UCvI7-fngIbNNWyZM9M3Ly8A',
-      onAllowOnce,
       onHideChannel,
     });
     expect(veil1).toBe(veil2);
     expect(document.getElementById(VEIL_ID)).toBe(veil1);
+    expect(veil1.textContent).not.toContain('Show this video');
+    expect(veil1.textContent).toContain('popup da extensão');
 
     const buttons = veil1.querySelectorAll('button');
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(1);
     buttons[0]?.click();
-    buttons[1]?.click();
-    expect(onAllowOnce).toHaveBeenCalledWith('77QG4eYW9s0');
     expect(onHideChannel).toHaveBeenCalledWith('UCvI7-fngIbNNWyZM9M3Ly8A');
 
     clearPlayerVeil(document);
     expect(document.getElementById(VEIL_ID)).toBeNull();
-  });
-
-  it('renders minimal EN pill without hidden-video counts and wires pause and allow-channel controls', () => {
-    const onTogglePause = vi.fn();
-    const onAllowActiveChannel = vi.fn();
-
-    updateStatusPill(
-      document,
-      {
-        canAllowActiveChannel: true,
-        pausedOnPage: false,
-        rateLimited: false,
-      },
-      { onTogglePause, onAllowActiveChannel },
-    );
-
-    const pill = document.getElementById(STATUS_PILL_ID);
-    expect(pill).not.toBeNull();
-    expect(pill?.querySelector('.oey-status-pill__tag')?.textContent).toBe('EN');
-    expect(pill?.textContent).not.toContain('hidden');
-
-    pill?.querySelector<HTMLButtonElement>('.oey-status-pill__allow-channel')?.click();
-    pill?.querySelector<HTMLButtonElement>('.oey-status-pill__pause')?.click();
-    expect(onAllowActiveChannel).toHaveBeenCalledTimes(1);
-    expect(onTogglePause).toHaveBeenCalledTimes(1);
   });
 
   it('filters out irrelevant player, comment, and text-only mutations in hasRelevantCardMutations', () => {

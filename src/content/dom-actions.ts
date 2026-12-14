@@ -4,7 +4,6 @@ export const HIDDEN_CLASS = 'oey-hidden';
 export const PAUSED_ROOT_CLASS = 'oey-paused';
 export const VEIL_HOST_CLASS = 'oey-veil-host';
 export const VEIL_ID = 'oey-player-veil';
-export const STATUS_PILL_ID = 'oey-status-pill';
 
 const SHORTS_SHELF_SELECTOR =
   'ytd-reel-shelf-renderer, grid-shelf-view-model, ytd-rich-shelf-renderer[is-shorts]';
@@ -20,19 +19,7 @@ const NEXT_SHORT_SELECTORS = [
 export interface PlayerVeilCallbacks {
   channelId: string | null;
   extraNote?: string | null;
-  onAllowOnce: (videoId: string) => void;
   onHideChannel?: (channelId: string) => void;
-}
-
-export interface StatusPillState {
-  canAllowActiveChannel: boolean;
-  pausedOnPage: boolean;
-  rateLimited: boolean;
-}
-
-export interface StatusPillCallbacks {
-  onTogglePause: () => void;
-  onAllowActiveChannel: () => void;
 }
 
 const LANGUAGE_LABELS: Record<LanguageClass, string> = {
@@ -216,18 +203,12 @@ export function renderPlayerVeil(
   const rawSuffix = classification.rawCode ? ` (${classification.rawCode})` : '';
   detail.textContent = `Signal: ${SOURCE_LABELS[classification.source]}${rawSuffix}`;
 
+  const guidance = doc.createElement('div');
+  guidance.className = 'oey-player-veil__detail';
+  guidance.textContent = 'Para pausar temporariamente, use o popup da extensão (desafio + espera).';
+
   const actions = doc.createElement('div');
   actions.className = 'oey-player-veil__actions';
-
-  const allowBtn = doc.createElement('button');
-  allowBtn.type = 'button';
-  allowBtn.className = 'oey-player-veil__button';
-  allowBtn.textContent = 'Show this video';
-  allowBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    callbacks.onAllowOnce(videoId);
-  });
-  actions.appendChild(allowBtn);
 
   if (callbacks.channelId && callbacks.onHideChannel) {
     const channelId = callbacks.channelId;
@@ -251,88 +232,12 @@ export function renderPlayerVeil(
     noteEl.textContent = extraNote;
     card.appendChild(noteEl);
   }
-  card.appendChild(actions);
+  card.appendChild(guidance);
+  if (actions.childElementCount > 0) {
+    card.appendChild(actions);
+  }
   veil.appendChild(card);
   container.appendChild(veil);
 
   return veil;
-}
-
-export function updateStatusPill(
-  doc: Document,
-  state: StatusPillState,
-  callbacks: StatusPillCallbacks,
-): void {
-  if (!doc.body) {
-    return;
-  }
-
-  let pill = doc.getElementById(STATUS_PILL_ID);
-  let tagBtn: HTMLButtonElement;
-  let allowChannelBtn: HTMLButtonElement;
-  let pauseBtn: HTMLButtonElement;
-
-  if (!pill) {
-    pill = doc.createElement('div');
-    pill.id = STATUS_PILL_ID;
-    pill.className = 'oey-status-pill';
-    pill.setAttribute('role', 'region');
-    pill.setAttribute('aria-label', 'English filter controls');
-
-    tagBtn = doc.createElement('button');
-    tagBtn.type = 'button';
-    tagBtn.className = 'oey-status-pill__tag';
-    tagBtn.addEventListener('click', () => {
-      pill?.classList.toggle('oey-status-pill--expanded');
-    });
-
-    const actions = doc.createElement('span');
-    actions.className = 'oey-status-pill__actions';
-
-    allowChannelBtn = doc.createElement('button');
-    allowChannelBtn.type = 'button';
-    allowChannelBtn.className = 'oey-status-pill__button oey-status-pill__allow-channel';
-    allowChannelBtn.textContent = 'Allow channel';
-    allowChannelBtn.addEventListener('click', callbacks.onAllowActiveChannel);
-
-    pauseBtn = doc.createElement('button');
-    pauseBtn.type = 'button';
-    pauseBtn.className = 'oey-status-pill__button oey-status-pill__pause';
-    pauseBtn.addEventListener('click', callbacks.onTogglePause);
-
-    actions.appendChild(allowChannelBtn);
-    actions.appendChild(pauseBtn);
-    pill.appendChild(tagBtn);
-    pill.appendChild(actions);
-    doc.body.appendChild(pill);
-  } else {
-    const foundTag = pill.querySelector<HTMLButtonElement>('.oey-status-pill__tag');
-    const foundAllow = pill.querySelector<HTMLButtonElement>('.oey-status-pill__allow-channel');
-    const foundPause = pill.querySelector<HTMLButtonElement>('.oey-status-pill__pause');
-    if (!foundTag || !foundAllow || !foundPause) {
-      pill.remove();
-      return;
-    }
-    tagBtn = foundTag;
-    allowChannelBtn = foundAllow;
-    pauseBtn = foundPause;
-  }
-
-  const nextTag = state.pausedOnPage
-    ? 'EN · Paused'
-    : state.rateLimited
-      ? 'EN · Cooldown'
-      : 'EN';
-  const nextPauseText = state.pausedOnPage ? 'Resume' : 'Pause on page';
-
-  if (tagBtn.textContent !== nextTag) {
-    tagBtn.textContent = nextTag;
-  }
-  if (pauseBtn.textContent !== nextPauseText) {
-    pauseBtn.textContent = nextPauseText;
-  }
-
-  pill.classList.toggle('oey-status-pill--expanded', state.pausedOnPage);
-  const hideAllowBtn = !state.canAllowActiveChannel || state.pausedOnPage;
-  allowChannelBtn.classList.toggle(HIDDEN_CLASS, hideAllowBtn);
 }

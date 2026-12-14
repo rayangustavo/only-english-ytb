@@ -1,5 +1,6 @@
 import { findPreferredEnglishTrackId } from '../core/audio-track-selector';
 import { classifyPlayerMetadata, unknownClassification } from '../core/classifier';
+import { isFilterEffectivelyEnabled } from '../core/discipline';
 import {
   type CompiledFilterPolicy,
   DEFAULT_FILTER_POLICY,
@@ -37,7 +38,6 @@ import {
   syncPausedRootClass,
   triggerNextShortNavigation,
   updateEmptyShelves,
-  updateStatusPill,
 } from './dom-actions';
 import { type DomVideoCard, findVideoCards, hasRelevantCardMutations } from './dom-cards';
 import {
@@ -92,14 +92,12 @@ export class YouTubeFilterController {
   private compiledPolicy: CompiledFilterPolicy = compileFilterPolicy(this.policy);
   private policyVersion = 1;
   private lastAppliedPolicyVersion = 1;
-  private pausedOnPage = false;
   private currentUrl = '';
   private currentSurface: SurfaceKind = 'other';
   private currentVideoId: string | null = null;
   private currentChannelId: string | null = null;
   private currentVideoTopicKey: string | null = null;
   private currentPreferredEnglishTrackId: string | null = null;
-  private allowedOnceVideoId: string | null = null;
   private activeMetadataResolvedFor: string | null = null;
   private activeClassification: ClassificationResult | null = null;
   private transientFailedVideoIds = new Set<string>();
@@ -118,6 +116,7 @@ export class YouTubeFilterController {
   private scanFrameId: number | null = null;
   private fallbackFetchTimer: number | null = null;
   private failClosedTimer: number | null = null;
+  private autoRelockTimer: number | null = null;
   private shortsSkipTimers: number[] = [];
   private observer: MutationObserver | null = null;
 
@@ -139,7 +138,6 @@ export class YouTubeFilterController {
     window.addEventListener('message', this.handleMessage);
     window.addEventListener('scroll', this.handleScroll, { passive: true });
     window.addEventListener('pagehide', this.handlePageFlush);
-    window.addEventListener('keydown', this.handleKeydown);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     document.addEventListener('yt-navigate-finish', this.handleRouteChange);
     document.addEventListener('play', this.handleVideoPlay, true);
@@ -158,6 +156,7 @@ export class YouTubeFilterController {
   stop(): void {
     this.clearStageTimers();
     this.clearActiveTimers();
+    this.clearAutoRelockTimer();
     this.clearShortsSkipTimer();
     if (this.scanFrameId !== null) {
       if (typeof window.cancelAnimationFrame === 'function') {
@@ -172,7 +171,6 @@ export class YouTubeFilterController {
     window.removeEventListener('message', this.handleMessage);
     window.removeEventListener('scroll', this.handleScroll);
     window.removeEventListener('pagehide', this.handlePageFlush);
-    window.removeEventListener('keydown', this.handleKeydown);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     document.removeEventListener('yt-navigate-finish', this.handleRouteChange);
     document.removeEventListener('play', this.handleVideoPlay, true);
@@ -183,12 +181,43 @@ export class YouTubeFilterController {
     }
   }
 
+  private clearAutoRelockTimer(): void {
+    if (this.autoRelockTimer !== null) {
+      window.clearTimeout(this.autoRelockTimer);
+      this.autoRelockTimer = null;
+    }
+  }
+
+  private syncAutoRelockTimer(): void {
+    this.clearAutoRelockTimer();
+    const pausedUntil = this.store.getUnlockState().pausedUntil;
+    if (pausedUntil === null) {
+      return;
+    }
+    const remainingMs = pausedUntil - Date.now();
+    if (remainingMs <= 0) {
+      return;
+    }
+    const delayMs = Math.min(remainingMs + 50, 2_147_483_647);
+    this.autoRelockTimer = window.setTimeout(() => {
+      this.autoRelockTimer = null;
+      const wasEnabled = this.compiledPolicy.enabled;
+      this.refreshCompiledPolicy();
+      if (!wasEnabled && this.compiledPolicy.enabled) {
+        this.resetSurfaceStage(this.currentSurface);
+      }
+      this.scanCardsNow();
+    }, delayMs);
+  }
+
   private refreshCompiledPolicy(): void {
+    const effectivelyEnabled = isFilterEffectivelyEnabled(this.store.getUnlockState(), Date.now());
     this.compiledPolicy = compileFilterPolicy({
       ...this.policy,
-      enabled: this.policy.enabled && !this.pausedOnPage,
+      enabled: effectivelyEnabled,
     });
     this.policyVersion += 1;
+    this.syncAutoRelockTimer();
   }
 
   private cancelQueuedForKnownChannels(): void {
@@ -260,28 +289,44 @@ export class YouTubeFilterController {
       return;
     }
 
-    const prevEnabled = this.policy.enabled;
+    const prevEffectivelyEnabled = this.compiledPolicy.enabled;
     const prevEnableInline = this.policy.enableInlineReplacements;
     const prevForceAudio = this.policy.forceOriginalEnglishAudio;
     const diff = this.store.applyExternalChanges(changes);
 
-    if (diff.settingsChanged) {
+    if (diff.settingsChanged || diff.unlockStateChanged) {
       this.policy = this.store.getSettings();
       this.refreshCompiledPolicy();
+
+      if (prevEffectivelyEnabled && !this.compiledPolicy.enabled) {
+        this.clearStageTimers();
+        this.clearShortsSkipTimer();
+        hideSurfaceSkeleton(document);
+        clearInlineReplacements(document);
+        clearPlayerVeil(document);
+        this.stageState.committed = true;
+      } else if (!prevEffectivelyEnabled && this.compiledPolicy.enabled) {
+        this.resetSurfaceStage(this.currentSurface);
+      }
+    }
+
+    if (diff.settingsChanged) {
       if (!this.policy.autoSkipNonEnglishShorts) {
         this.clearShortsSkipTimer();
       }
       if (!this.policy.enableInlineReplacements) {
         clearInlineReplacements(document);
       } else if (
-        (!prevEnabled && this.policy.enabled && this.compiledPolicy.enabled) ||
-        (!prevEnableInline && supportsInlineReplacements(this.currentSurface))
+        !prevEnableInline &&
+        this.compiledPolicy.enabled &&
+        supportsInlineReplacements(this.currentSurface)
       ) {
         this.resetSurfaceStage(this.currentSurface);
       }
       if (
         !prevForceAudio &&
         this.policy.forceOriginalEnglishAudio &&
+        this.compiledPolicy.enabled &&
         this.currentVideoId &&
         this.activeClassification?.language === 'english'
       ) {
@@ -294,7 +339,7 @@ export class YouTubeFilterController {
       this.transientFailedVideoIds.clear();
     }
 
-    if (diff.settingsChanged || diff.learnedChanged || diff.cacheChanged) {
+    if (diff.settingsChanged || diff.unlockStateChanged || diff.learnedChanged || diff.cacheChanged) {
       this.cancelQueuedForKnownChannels();
       this.scanCardsNow();
     }
@@ -310,22 +355,6 @@ export class YouTubeFilterController {
     }
   };
 
-  private readonly handleKeydown = (event: KeyboardEvent): void => {
-    if (!event.altKey || !event.shiftKey || event.key.toLowerCase() !== 'e') {
-      return;
-    }
-    const target = event.target;
-    if (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
-    ) {
-      return;
-    }
-    event.preventDefault();
-    this.togglePauseOnPage();
-  };
-
   private readonly handleHomepageChipClick = (event: Event): void => {
     if (this.currentSurface !== 'home') {
       return;
@@ -337,20 +366,6 @@ export class YouTubeFilterController {
       this.scheduleCardScan();
     }
   };
-
-  private togglePauseOnPage(): void {
-    this.pausedOnPage = !this.pausedOnPage;
-    this.refreshCompiledPolicy();
-    if (this.pausedOnPage) {
-      this.clearStageTimers();
-      hideSurfaceSkeleton(document);
-      clearInlineReplacements(document);
-      this.stageState.committed = true;
-    } else {
-      this.resetSurfaceStage(detectSurfaceKind(window.location.pathname));
-    }
-    this.scanCardsNow();
-  }
 
   private readonly bootstrapDom = (): void => {
     this.attachObserver();
@@ -418,7 +433,6 @@ export class YouTubeFilterController {
 
     if (videoChanged) {
       this.clearShortsSkipTimer();
-      this.allowedOnceVideoId = null;
       this.currentChannelId = null;
       this.currentVideoTopicKey = null;
       this.currentPreferredEnglishTrackId = null;
@@ -528,7 +542,7 @@ export class YouTubeFilterController {
   }
 
   private readonly handleVideoPlay = (event: Event): void => {
-    if (!this.currentVideoId || this.allowedOnceVideoId === this.currentVideoId) {
+    if (!this.currentVideoId) {
       return;
     }
     const target = event.target;
@@ -615,12 +629,6 @@ export class YouTubeFilterController {
   }
 
   private applyActiveVideoPolicy(videoId: string, classification: ClassificationResult): void {
-    if (this.allowedOnceVideoId === videoId) {
-      this.clearShortsSkipTimer();
-      clearPlayerVeil(document);
-      return;
-    }
-
     const decision = evaluateCompiledFilterDecision(
       classification,
       this.compiledPolicy,
@@ -648,10 +656,6 @@ export class YouTubeFilterController {
       renderPlayerVeil(document, targetContainer, videoId, classification, {
         channelId: this.currentChannelId,
         extraNote,
-        onAllowOnce: (allowedId) => {
-          this.allowedOnceVideoId = allowedId;
-          clearPlayerVeil(document);
-        },
         onHideChannel: (channelId) => {
           void this.store.addBlockedChannels([channelId]).then((updated) => {
             this.policy = updated;
@@ -1006,6 +1010,15 @@ export class YouTubeFilterController {
   }
 
   private scanCardsNow(): void {
+    const shouldBeEnabled = isFilterEffectivelyEnabled(this.store.getUnlockState(), Date.now());
+    if (shouldBeEnabled !== this.compiledPolicy.enabled) {
+      const wasEnabled = this.compiledPolicy.enabled;
+      this.refreshCompiledPolicy();
+      if (!wasEnabled && this.compiledPolicy.enabled) {
+        this.resetSurfaceStage(this.currentSurface);
+      }
+    }
+
     const compiled = this.compiledPolicy;
     const version = this.policyVersion;
     const policyChangedSinceLastApply = version !== this.lastAppliedPolicyVersion;
@@ -1027,7 +1040,7 @@ export class YouTubeFilterController {
       updateEmptyShelves(document, true);
       this.stageState.committed = true;
       this.lastAppliedPolicyVersion = version;
-      this.refreshActiveAndPill(compiled);
+      this.refreshActiveVideo();
       return;
     }
 
@@ -1132,7 +1145,7 @@ export class YouTubeFilterController {
 
     if (!this.stageState.committed) {
       if (this.stageCommitting) {
-        this.refreshActiveAndPill(compiled);
+        this.refreshActiveVideo();
         return;
       }
 
@@ -1142,7 +1155,7 @@ export class YouTubeFilterController {
             markCardUnresolved(ev.card.element, ev.card.videoId);
           }
         }
-        this.refreshActiveAndPill(compiled);
+        this.refreshActiveVideo();
         return;
       }
 
@@ -1185,7 +1198,7 @@ export class YouTubeFilterController {
         this.lastAppliedPolicyVersion = version;
       }
 
-      this.refreshActiveAndPill(compiled);
+      this.refreshActiveVideo();
       return;
     }
 
@@ -1209,44 +1222,13 @@ export class YouTubeFilterController {
       updateEmptyShelves(document, false);
     }
 
-    this.refreshActiveAndPill(compiled);
+    this.refreshActiveVideo();
   }
 
-  private refreshActiveAndPill(compiled: CompiledFilterPolicy): void {
+  private refreshActiveVideo(): void {
     if (this.currentVideoId && this.activeClassification) {
       this.applyActiveVideoPolicy(this.currentVideoId, this.activeClassification);
     }
-
-    const canAllowActiveChannel = Boolean(
-      this.currentChannelId &&
-        this.activeClassification?.language === 'english' &&
-        !matchesChannelSet(compiled.allowedSet, [this.currentChannelId]),
-    );
-
-    updateStatusPill(
-      document,
-      {
-        canAllowActiveChannel,
-        pausedOnPage: this.pausedOnPage,
-        rateLimited: this.fetcher.isCircuitOpen(),
-      },
-      {
-        onTogglePause: () => {
-          this.togglePauseOnPage();
-        },
-        onAllowActiveChannel: () => {
-          if (!this.currentChannelId) {
-            return;
-          }
-          void this.store.addAllowedChannels([this.currentChannelId]).then((updated) => {
-            this.policy = updated;
-            this.refreshCompiledPolicy();
-            this.cancelQueuedForKnownChannels();
-            this.scanCardsNow();
-          });
-        },
-      },
-    );
   }
 
   private getActiveVideoId(): string | null {

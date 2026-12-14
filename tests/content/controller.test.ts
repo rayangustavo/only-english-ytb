@@ -7,9 +7,11 @@ import {
   YOUTUBE_ORIGIN,
 } from '../../src/content/protocol';
 import { WatchMetadataFetcher } from '../../src/content/watch-metadata-fetcher';
+import { createLockedUnlockState } from '../../src/core/discipline';
 import {
   LocalStore,
   SETTINGS_STORAGE_KEY,
+  UNLOCK_STATE_STORAGE_KEY,
   type StorageBackend,
 } from '../../src/storage/local-store';
 import { enMultiAudioPtLocale, ptSingleAudioAsr } from '../fixtures/player-metadata';
@@ -191,30 +193,44 @@ describe('YouTubeFilterController integration', () => {
     });
     expect(contents.querySelector('[data-oey-replacement="true"]')).toBeNull();
 
-    // Popup disables global filter live -> Portuguese card becomes visible.
+    // Popup activates temporary discipline pause -> Portuguese card becomes visible.
     await backend.set({
-      [SETTINGS_STORAGE_KEY]: {
-        ...store.getSettings(),
-        enabled: false,
+      [UNLOCK_STATE_STORAGE_KEY]: {
+        ...createLockedUnlockState(),
+        pausedUntil: Date.now() + 60_000,
       },
     });
     expect(ptCard.dataset.oeyVisible).toBe('true');
     expect(document.documentElement.classList.contains('oey-paused')).toBe(true);
 
-    // Popup re-enables global filter + inline replacements -> re-hides PT card and remounts replacements.
+    // Popup relocks filter + re-enables inline replacements -> re-hides PT card and remounts replacements.
     await backend.set({
       [SETTINGS_STORAGE_KEY]: {
         ...store.getSettings(),
-        enabled: true,
         enableInlineReplacements: true,
       },
+      [UNLOCK_STATE_STORAGE_KEY]: createLockedUnlockState(),
     });
     await waitTicks(80);
     expect(ptCard.classList.contains('oey-hidden')).toBe(true);
     expect(contents.querySelector('[data-oey-replacement="true"]')).not.toBeNull();
+
+    // Short temporary pause auto-relocks when pausedUntil expires without page reload.
+    await backend.set({
+      [UNLOCK_STATE_STORAGE_KEY]: {
+        ...createLockedUnlockState(),
+        pausedUntil: Date.now() + 80,
+      },
+    });
+    expect(document.documentElement.classList.contains('oey-paused')).toBe(true);
+    expect(ptCard.dataset.oeyVisible).toBe('true');
+
+    await waitTicks(190);
+    expect(document.documentElement.classList.contains('oey-paused')).toBe(false);
+    expect(ptCard.classList.contains('oey-hidden')).toBe(true);
   });
 
-  it('handles Watch English anti-autodub, Watch Portuguese veil + allow-once, and Alt+Shift+E shortcut', async () => {
+  it('handles Watch English anti-autodub, Watch Portuguese veil without bypasses, and ignores Alt+Shift+E', async () => {
     const { backend } = createMemoryBackend();
     const store = new LocalStore(backend, { flushDelayMs: 0 });
     const fetcher = new WatchMetadataFetcher({ minIntervalMs: 0 });
@@ -268,24 +284,16 @@ describe('YouTubeFilterController integration', () => {
     const veil = document.getElementById('oey-player-veil');
     expect(veil).not.toBeNull();
     expect(veil?.textContent).toContain('Hidden: Portuguese');
+    expect(veil?.textContent).not.toContain('Show this video');
+    expect(document.getElementById('oey-status-pill')).toBeNull();
     expect(pauseSpy).toHaveBeenCalled();
 
-    // Clicking "Show this video" clears the veil for this session.
-    veil?.querySelector<HTMLButtonElement>('.oey-player-veil__button')?.click();
-    expect(document.getElementById('oey-player-veil')).toBeNull();
-
-    // Alt+Shift+E ignored inside an input, works outside inputs.
-    const input = document.createElement('input');
-    document.body.appendChild(input);
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'E', altKey: true, shiftKey: true, bubbles: true }),
-    );
-    expect(document.documentElement.classList.contains('oey-paused')).toBe(false);
-
+    // Alt+Shift+E no longer pauses the page.
     window.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'E', altKey: true, shiftKey: true, bubbles: true }),
     );
-    expect(document.documentElement.classList.contains('oey-paused')).toBe(true);
+    expect(document.documentElement.classList.contains('oey-paused')).toBe(false);
+    expect(document.getElementById('oey-player-veil')).not.toBeNull();
   });
 
   it('auto-skips up to 5 consecutive non-English Shorts and pauses with veil on the 6th', async () => {
